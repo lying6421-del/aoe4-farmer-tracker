@@ -1,0 +1,87 @@
+{
+  "schema_version": 5,
+  "kind": "aoe4-build-order",
+  "id": "59cfe6bb5dfb476d",
+  "name": "拜占庭 · 2农石公式化上本",
+  "civilization": "拜占庭",
+  "strategy": "标准上本",
+  "difficulty": "入门",
+  "description": "参考流程：3012 → 8012 → 8222 → 8622。默认 TC 不断农，采集农民不含敲地标等临时调配。",
+  "version_date": "",
+  "timing_mode": "time",
+  "starting_villagers": 6,
+  "tc_seconds": 20,
+  "nodes": [
+    {
+      "id": "15f64dd8d5b242d0",
+      "title": "开局调配",
+      "time_seconds": 0,
+      "villager_count": 6,
+      "food": 3,
+      "wood": 0,
+      "gold": 1,
+      "stone": 2,
+      "note": "3农食物、1农黄金、2农石头",
+      "new_villager_resource": "",
+      "age": "dark",
+      "buildings": {},
+      "units": {},
+      "eco_units": {}
+    },
+    {
+      "id": "e2eedaa950ac4b40",
+      "title": "持续补农",
+      "time_seconds": 100,
+      "villager_count": 11,
+      "food": 8,
+      "wood": 0,
+      "gold": 1,
+      "stone": 2,
+      "note": "新产农民优先补食物",
+      "new_villager_resource": "food",
+      "age": "dark",
+      "buildings": {},
+      "units": {},
+      "eco_units": {}
+    },
+    {
+      "id": "e2f3f632f3d64e2e",
+      "title": "上本调配",
+      "time_seconds": 160,
+      "villager_count": 14,
+      "food": 8,
+      "wood": 2,
+      "gold": 2,
+      "stone": 2,
+      "note": "4农敲地标；上本过程补2农伐木",
+      "new_villager_resource": "wood",
+      "age": "dark",
+      "buildings": {},
+      "units": {},
+      "eco_units": {}
+    },
+    {
+      "id": "c31bdcec64e74107",
+      "title": "二本后调整",
+      "time_seconds": 240,
+      "villager_count": 18,
+      "food": 8,
+      "wood": 6,
+      "gold": 2,
+      "stone": 2,
+      "note": "保证上本时有150木材；补2个马厩1个靶场出兵",
+      "new_villager_resource": "wood",
+      "age": "feudal",
+      "buildings": {
+        "archery_range": 1,
+        "stable": 2
+      },
+      "units": {
+        "knight": 4
+      },
+      "eco_units": {}
+    }
+  ],
+  "created_at": "2026-11-28T00:00:00+08:00",
+  "updated_at": "2026-11-28T00:00:00+08:00"
+}
