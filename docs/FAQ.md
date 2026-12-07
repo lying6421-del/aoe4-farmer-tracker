@@ -2,7 +2,7 @@
 
 ## 下载哪个文件？
 
-普通玩家下载 [Windows x64 ZIP 整包](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.zip)，解压后运行 exe。GitHub 自动生成的 `Source code` 是源码归档，不是已打包的可执行程序。
+下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe) 后直接运行，无需解压。GitHub 自动生成的 `Source code` 是源码归档，不是已打包的可执行程序。
 
 ## 为什么申请管理员权限？
 
@@ -42,7 +42,7 @@
 
 ## Windows 提示来源或签名问题怎么办？
 
-当前准备的 exe 没有数字签名。请确认下载来自本仓库的 Release，并用 `SHA256SUMS.txt` 检查文件是否完整；如仍无法运行，可通过 Issues 提供提示内容。校验和用于核对完整性，不能代替对来源的判断。
+当前准备的 exe 没有数字签名。请确认下载来自本仓库的 Release，并用 [v1.6 发布说明](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/tag/v1.6)「运行与数据」中的 SHA-256 校验值核对文件完整性；如仍无法运行，可通过 Issues 提供提示内容。校验和用于核对完整性，不能代替对来源的判断。
 
 ## 可以商用或把代码用于其他项目吗？
 

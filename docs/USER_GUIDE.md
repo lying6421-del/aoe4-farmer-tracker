@@ -2,7 +2,7 @@
 
 ## 运行
 
-下载并解压 Windows x64 程序包，运行 `AoE4流程助手_v1.6.exe`。打包程序无需安装 Python，会按自身清单请求管理员权限。初次打开时，如果数据目录没有流程，程序会提供两条拜占庭示例。
+下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe) 后直接运行，无需解压。打包程序无需安装 Python，会按自身清单请求管理员权限。初次打开时，如果数据目录没有流程，程序会提供两条拜占庭示例。
 
 ## 界面分区
 

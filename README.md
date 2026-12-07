@@ -4,7 +4,7 @@
 
 一个用于《帝国时代 IV》的 Windows 桌面流程记录工具。把农民资源分配、建筑与单位目标写成节点，在游戏中通过悬浮窗查看，练习自己的 Build Order。
 
-[下载 v1.6](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/latest) · [使用说明](docs/USER_GUIDE.md) · [常见问题](docs/FAQ.md) · [反馈问题](https://github.com/lying6421-del/aoe4-farmer-tracker/issues/new/choose)
+[下载 Windows x64 v1.6 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe) · [使用说明](docs/USER_GUIDE.md) · [常见问题](docs/FAQ.md) · [反馈问题](https://github.com/lying6421-del/aoe4-farmer-tracker/issues/new/choose)
 
 ![流程编辑器](docs/images/editor.png)
 
@@ -25,8 +25,8 @@
 
 ## 下载与运行
 
-1. 打开 [Releases](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/latest)，下载 `AoE4-Flow-Helper-v1.6-Windows-x64.zip`。
-2. 解压后运行 `AoE4流程助手_v1.6.exe`，使用打包程序无需另外安装 Python。
+1. 下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe)。
+2. 下载完成后直接运行，无需解压或另外安装 Python。
 3. 程序会请求管理员权限，请核对下载来源后启动。
 4. 先选择内置示例或新建流程，再到「窗口 → 悬浮窗与快捷键设置」设置顺手的按键。
 
