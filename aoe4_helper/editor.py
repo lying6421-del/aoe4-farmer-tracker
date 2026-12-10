@@ -1,7 +1,9 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import copy
+import json
 import time
+import zipfile
 from html import escape
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QAbstractItemView,
     QApplication,
     QCalendarWidget,
     QComboBox,
@@ -88,6 +91,14 @@ DIFFICULTIES = ["入门", "进阶", "熟练", "高手"]
 def force_latin_numerals(spin: QSpinBox) -> QSpinBox:
     spin.setLocale(QLocale("C"))
     return spin
+
+
+class NoWheelSpinBox(QSpinBox):
+    """禁用滚轮改值的数值框：滚轮事件忽略并交给父级（页面正常滚动），
+    只保留上下按钮和手动输入两种改值方式，防止编辑时误触。"""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
 
 
 class ResourceMarker(QToolButton):
@@ -336,7 +347,7 @@ class NodeCard(QFrame):
             resource_grid.addWidget(marker, row, 0)
             name = QLabel(RESOURCE_NAMES[key])
             resource_grid.addWidget(name, row, 1)
-            spin = force_latin_numerals(QSpinBox())
+            spin = force_latin_numerals(NoWheelSpinBox())
             spin.setRange(0, 99)
             spin.setSuffix(" 农")
             spin.setValue(getattr(node, key))
@@ -452,7 +463,7 @@ class NodeCard(QFrame):
             icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             icon.setToolTip(names[key])
             grid.addWidget(icon, row, column)
-            spin = force_latin_numerals(QSpinBox())
+            spin = force_latin_numerals(NoWheelSpinBox())
             spin.setRange(0, 99)
             spin.setSuffix(f" {suffix}")
             spin.setValue(values.get(key, 0))
@@ -922,6 +933,10 @@ class EditorWindow(QMainWindow):
         export_action.triggered.connect(self.export_flow)
         file_menu.addAction(export_action)
         file_menu.addSeparator()
+        batch_export_action = QAction("批量导出…", self)
+        batch_export_action.triggered.connect(self.batch_export_flows)
+        file_menu.addAction(batch_export_action)
+        file_menu.addSeparator()
         save_action = QAction("保存", self)
         save_action.setShortcut("Ctrl+S")
         save_action.triggered.connect(self.save_current)
@@ -1106,13 +1121,13 @@ class EditorWindow(QMainWindow):
         prop_layout.setContentsMargins(14, 8, 14, 8)
         prop_layout.setSpacing(8)
         prop_layout.addWidget(QLabel("开局农民"))
-        self.starting_spin = force_latin_numerals(QSpinBox())
+        self.starting_spin = force_latin_numerals(NoWheelSpinBox())
         self.starting_spin.setRange(0, 99)
         self.starting_spin.setSuffix(" 农")
         self.starting_spin.setMinimumWidth(86)
         prop_layout.addWidget(self.starting_spin)
         prop_layout.addWidget(QLabel("TC产农耗时"))
-        self.tc_spin = force_latin_numerals(QSpinBox())
+        self.tc_spin = force_latin_numerals(NoWheelSpinBox())
         self.tc_spin.setRange(1, 120)
         self.tc_spin.setSuffix(" 秒")
         self.tc_spin.setMinimumWidth(86)
@@ -1547,16 +1562,33 @@ class EditorWindow(QMainWindow):
         self._load_flow(self.flows[0])
 
     def import_flow(self) -> None:
-        source, _ = QFileDialog.getOpenFileName(self, "导入流程", "", "AoE4 流程 (*.aoe4flow *.json)")
-        if not source:
+        sources, _ = QFileDialog.getOpenFileNames(
+            self, "导入流程", "", "AoE4 流程 (*.aoe4flow *.json)"
+        )
+        if not sources:
             return
-        try:
-            flow = self.repository.import_flow(Path(source))
-        except (OSError, ValueError, TypeError) as error:
-            QMessageBox.warning(self, "导入失败", f"无法读取流程文件：\n{error}")
+        if not self.save_current():
             return
-        self.flows.insert(0, flow)
-        self._load_flow(flow)
+        if len(sources) == 1:
+            try:
+                flow = self.repository.import_flow(Path(sources[0]))
+            except (OSError, ValueError, TypeError) as error:
+                QMessageBox.warning(self, "导入失败", f"无法读取流程文件：\n{error}")
+                return
+            self.flows.insert(0, flow)
+            self._load_flow(flow)
+            return
+        # 多选：批量导入，按选择顺序放在列表顶部
+        imported, errors = self._batch_import_paths([Path(item) for item in sources])
+        if imported:
+            self.flows[0:0] = imported
+            self._load_flow(imported[0])
+        if errors:
+            QMessageBox.warning(
+                self, "批量导入部分失败", "以下文件未能导入：\n" + "\n".join(errors)
+            )
+        elif imported:
+            self.statusBar().showMessage(f"批量导入完成：共导入 {len(imported)} 个流程", 6000)
 
     def export_flow(self) -> None:
         if not self.current_flow:
@@ -1578,6 +1610,106 @@ class EditorWindow(QMainWindow):
             self.statusBar().showMessage(f"已导出：{target}（流程仍保留在列表中）", 6000)
         except OSError as error:
             QMessageBox.warning(self, "导出失败", str(error))
+
+    # ---- 批量导入 / 批量导出 ----
+
+    def _batch_import_paths(self, sources: list[Path]) -> tuple[list[BuildFlow], list[str]]:
+        """按顺序导入多个流程文件，返回（成功列表, 失败原因列表）。"""
+        imported: list[BuildFlow] = []
+        errors: list[str] = []
+        for source in sources:
+            try:
+                imported.append(self.repository.import_flow(source))
+            except (OSError, ValueError, TypeError) as error:
+                errors.append(f"{source.name}：{error}")
+        return imported, errors
+
+    def batch_export_flows(self) -> None:
+        if not self.flows:
+            QMessageBox.information(self, "批量导出", "流程库是空的，没有可导出的流程。")
+            return
+        if not self.save_current():
+            return
+        # 勾选要导出的流程
+        dialog = QDialog(self)
+        dialog.setWindowTitle("批量导出流程")
+        dialog.resize(380, 460)
+        layout = QVBoxLayout(dialog)
+        layout.setSpacing(8)
+        tip = QLabel("勾选要导出的流程（可多选）：")
+        layout.addWidget(tip)
+        listing = QListWidget()
+        listing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        for flow in self.flows:
+            item = QListWidgetItem(f"{flow.name}（{flow.civilization}）")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, flow.id)
+            listing.addItem(item)
+        layout.addWidget(listing, 1)
+        toggle_button = QPushButton("全选 / 全不选")
+        toggle_button.clicked.connect(lambda: self._toggle_batch_list(listing))
+        layout.addWidget(toggle_button)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("导出")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_ids = {
+            listing.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(listing.count())
+            if listing.item(row).checkState() == Qt.CheckState.Checked
+        }
+        targets = [flow for flow in self.flows if flow.id in selected_ids]
+        if not targets:
+            QMessageBox.information(self, "批量导出", "未勾选任何流程。")
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self, "批量导出流程", "AoE4流程打包.zip", "ZIP 压缩包 (*.zip)"
+        )
+        if not target:
+            return
+        try:
+            self._batch_export_zip(targets, Path(target))
+            self.statusBar().showMessage(
+                f"已批量导出 {len(targets)} 个流程：{target}", 6000
+            )
+        except OSError as error:
+            QMessageBox.warning(self, "批量导出失败", str(error))
+
+    @staticmethod
+    def _toggle_batch_list(listing: QListWidget) -> None:
+        all_checked = all(
+            listing.item(row).checkState() == Qt.CheckState.Checked
+            for row in range(listing.count())
+        )
+        state = Qt.CheckState.Unchecked if all_checked else Qt.CheckState.Checked
+        for row in range(listing.count()):
+            listing.item(row).setCheckState(state)
+
+    @staticmethod
+    def _batch_export_zip(flows: list[BuildFlow], target: Path) -> None:
+        """把多个流程打包成一个 ZIP（文件内为 .aoe4flow JSON）。"""
+        used_names: set[str] = set()
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            for flow in flows:
+                safe_name = "".join(
+                    char for char in flow.name if char not in '<>:"/\\|?*'
+                ).strip() or "AoE4流程"
+                file_name = f"{safe_name}.aoe4flow"
+                index = 2
+                while file_name in used_names:  # 同名流程自动编号
+                    file_name = f"{safe_name} ({index}).aoe4flow"
+                    index += 1
+                used_names.add(file_name)
+                archive.writestr(
+                    file_name, json.dumps(flow.to_dict(), ensure_ascii=False, indent=2)
+                )
 
     def add_node(self) -> None:
         if not self.current_flow:
@@ -1682,13 +1814,31 @@ class EditorWindow(QMainWindow):
             self.overlay.edit_requested.connect(self.show_editor)
             self.overlay.hide_requested.connect(self.hide_overlay)
             self.overlay.position_changed.connect(self._overlay_moved)
+            self.overlay.flow_switch_requested.connect(self._overlay_switch_flow)
         self.overlay.apply_settings(self.settings)
+        # 下拉流程列表保持与流程库同步
+        self.overlay.set_flows(self.flows, self.current_flow.id)
         # 显隐切换不重置已省略的节点；只有切到别的流程（或首次展示）才从头开始
         shown_flow = self.overlay.flow if self.overlay else None
         same_flow = shown_flow is not None and shown_flow.id == self.current_flow.id
         self.overlay.set_flow(self.current_flow, reset_skip=not same_flow)
         self.overlay.show_overlay()
         self.repository.save_settings(self.settings)
+
+    def _overlay_switch_flow(self, flow_id: str) -> None:
+        """悬浮窗下拉切换流程：悬浮窗与编辑页同步切换，但不弹出主页面。"""
+        flow = next((item for item in self.flows if item.id == flow_id), None)
+        if flow is None:
+            return
+        editor_on_flow = self.current_flow is not None and self.current_flow.id == flow_id
+        if not editor_on_flow:
+            if not self.save_current():
+                if self.overlay and self.overlay.flow:
+                    self.overlay.set_flow(self.overlay.flow, keep_position=True)
+                return
+            self._load_flow(flow)
+        if self.overlay and (self.overlay.flow is None or self.overlay.flow.id != flow_id):
+            self.overlay.set_flow(flow, reset_skip=True)
 
     def toggle_overlay(self) -> None:
         """只切换悬浮窗显隐，主页面保持原状态。"""

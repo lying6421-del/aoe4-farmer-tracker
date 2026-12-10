@@ -7,6 +7,9 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -32,6 +35,23 @@ from .models import (
 )
 from .resources import building_pixmap, eco_unit_pixmap, resource_pixmap, unit_pixmap
 from .theme import OVERLAY_QSS
+
+try:  # 拼音搜索（可选依赖：未安装时退化为纯文字匹配）
+    from pypinyin import Style, lazy_pinyin
+
+    def _pinyin_full(text: str) -> str:
+        return "".join(lazy_pinyin(text)).lower()
+
+    def _pinyin_initials(text: str) -> str:
+        return "".join(lazy_pinyin(text, style=Style.FIRST_LETTER)).lower()
+
+except ImportError:  # pragma: no cover
+
+    def _pinyin_full(text: str) -> str:
+        return ""
+
+    def _pinyin_initials(text: str) -> str:
+        return ""
 
 
 class DragLabel(QLabel):
@@ -333,9 +353,156 @@ class CompactNode(QFrame):
                 tall = not tall
 
 
+class FlowSwitchButton(QFrame):
+    """当前流程 + 右侧下三角的切换按钮（整块可点击）。"""
+
+    clicked = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._name = ""
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 3, 32, 3)
+        layout.setSpacing(4)
+        self.label = QLabel("")
+        self.label.setToolTip("")
+        self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout.addWidget(self.label)
+        self.setMinimumWidth(96)
+        self.setMaximumWidth(240)
+
+    def set_flow_name(self, name: str) -> None:
+        self._name = name or ""
+        self.label.setToolTip(self._name)
+        self._elide()
+
+    def _elide(self) -> None:
+        metrics = self.label.fontMetrics()
+        self.label.setText(
+            metrics.elidedText(self._name, Qt.TextElideMode.ElideRight, max(12, self.label.width()))
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        hover = self.underMouse()
+        rect = self.rect().adjusted(0, 0, -1, -1)
+        painter.setPen(QPen(QColor("#aa8d5b") if hover else QColor("#465a67"), 1))
+        painter.setBrush(QColor("#3b4f5c") if hover else QColor("#2c3d48"))
+        painter.drawRoundedRect(rect, 5, 5)
+        # 右侧正三角形（尖朝下），金色醒目
+        center_x = self.width() - 16
+        center_y = self.height() / 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#f5d79a") if hover else QColor("#e8c27a"))
+        painter.drawPolygon(
+            QPolygon(
+                [
+                    QPoint(int(center_x - 6), int(center_y - 3)),
+                    QPoint(int(center_x + 6), int(center_y - 3)),
+                    QPoint(int(center_x), int(center_y + 4)),
+                ]
+            )
+        )
+
+
+class FlowPopup(QFrame):
+    """流程选择弹出菜单：顶部搜索框 + 可滚动流程列表。"""
+
+    flow_selected = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint,
+        )
+        self.setObjectName("FlowPopup")
+        self.setStyleSheet(OVERLAY_QSS)
+        self._flows: list[BuildFlow] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(4)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索流程（支持拼音）…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        self.search.returnPressed.connect(self._activate_first)
+        layout.addWidget(self.search)
+        self.list = QListWidget()
+        self.list.setUniformItemSizes(True)
+        self.list.setMaximumHeight(252)
+        self.list.itemClicked.connect(self._item_chosen)
+        self.list.itemActivated.connect(self._item_chosen)
+        layout.addWidget(self.list)
+
+    def show_at(self, flows: list[BuildFlow], current_id: str | None, anchor: QWidget) -> None:
+        self._flows = list(flows)
+        self.list.clear()
+        for flow in self._flows:
+            item = QListWidgetItem(flow.name)
+            item.setData(Qt.ItemDataRole.UserRole, flow.id)
+            plain = f"{flow.name} {flow.civilization}"
+            # 搜索索引：原文 + 全拼 + 拼音首字母（如 兰开斯特 → lankaisite / lkst）
+            hay = (
+                f"{plain} {_pinyin_full(plain)} {_pinyin_initials(plain)}".lower()
+            )
+            item.setData(int(Qt.ItemDataRole.UserRole) + 1, hay)
+            if current_id and flow.id == current_id:
+                item.setSelected(True)
+            self.list.addItem(item)
+        self.search.clear()
+        self._filter("")
+        self.adjustSize()
+        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 6))
+        origin = anchor.mapToGlobal(QPoint(0, 0))
+        screen = QGuiApplication.screenAt(origin)
+        if screen is not None:
+            avail = screen.availableGeometry()
+            if pos.x() + self.width() > avail.right() + 1:
+                pos.setX(avail.right() + 1 - self.width())
+            if pos.y() + self.height() > avail.bottom() + 1:
+                pos.setY(origin.y() - self.height() - 6)
+        self.move(pos)
+        self.show()
+        self.search.setFocus()
+
+    def _filter(self, text: str) -> None:
+        needle = text.strip().lower()
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            hay = str(item.data(int(Qt.ItemDataRole.UserRole) + 1) or "").lower()
+            item.setHidden(bool(needle) and needle not in hay)
+
+    def _activate_first(self) -> None:
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            if not item.isHidden():
+                self._item_chosen(item)
+                return
+
+    def _item_chosen(self, item: QListWidgetItem) -> None:
+        flow_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        self.close()
+        if flow_id:
+            self.flow_selected.emit(flow_id)
+
+
 class FlowOverlay(QWidget):
     edit_requested = Signal()
     hide_requested = Signal()
+    flow_switch_requested = Signal(str)
     position_changed = Signal(int, int)
 
     def __init__(self, settings: dict) -> None:
@@ -343,6 +510,7 @@ class FlowOverlay(QWidget):
         self.settings = dict(settings)
         self.flow: BuildFlow | None = None
         self.skip_count = 0
+        self._flows: list[BuildFlow] = []
         self.setWindowTitle("AoE4 流程悬浮窗")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -384,6 +552,12 @@ class FlowOverlay(QWidget):
         hide_button.setToolTip("隐藏悬浮窗，可按全局快捷键重新显示")
         hide_button.clicked.connect(self.hide_requested.emit)
         bar_layout.addWidget(hide_button)
+        # 流程切换按钮：点击弹出流程选择菜单（顶部搜索 + 可滚动列表）
+        self.switch_button = FlowSwitchButton()
+        self.switch_button.setToolTip("选择流程库中的其他流程")
+        self.switch_button.clicked.connect(self._open_flow_popup)
+        bar_layout.addWidget(self.switch_button)
+        self.flow_popup: FlowPopup | None = None
         self.drag_spacer = DragLabel("")
         self.drag_spacer.setObjectName("OverlayDragArea")
         self.drag_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -418,6 +592,43 @@ class FlowOverlay(QWidget):
         if self.flow:
             self.set_flow(self.flow, keep_position=True)
 
+    # ---- 流程切换菜单 ----
+
+    def set_flows(self, flows: list[BuildFlow], current_id: str | None = None) -> None:
+        """刷新流程列表（编辑器在展示悬浮窗/流程库变化时调用）。"""
+        self._flows = list(flows)
+        self._sync_switcher(current_id or (self.flow.id if self.flow else None))
+
+    def _sync_switcher(self, flow_id: str | None) -> None:
+        """让切换按钮显示当前流程名。"""
+        if not hasattr(self, "switch_button"):
+            return
+        name = self.flow.name if self.flow else ""
+        if not name and flow_id:
+            target = next((item for item in self._flows if item.id == flow_id), None)
+            name = target.name if target else ""
+        self.switch_button.set_flow_name(name)
+
+    def _open_flow_popup(self) -> None:
+        if not self._flows:
+            return
+        if self.flow_popup is None:
+            self.flow_popup = FlowPopup()
+            self.flow_popup.flow_selected.connect(self._popup_flow_selected)
+        self.flow_popup.show_at(self._flows, self.flow.id if self.flow else None, self.switch_button)
+
+    def _popup_flow_selected(self, flow_id: str) -> None:
+        if not flow_id:
+            return
+        if self.flow and flow_id == self.flow.id:
+            return
+        self.flow_switch_requested.emit(flow_id)
+
+    def hideEvent(self, event) -> None:
+        if self.flow_popup is not None:
+            self.flow_popup.close()
+        super().hideEvent(event)
+
     def advance(self) -> None:
         """省略展示第一个节点（流程已走完该阶段时按快捷键调用）。"""
         if not self.flow or len(self.flow.nodes) <= 1:
@@ -434,6 +645,7 @@ class FlowOverlay(QWidget):
 
     def set_flow(self, flow: BuildFlow, keep_position: bool = False, reset_skip: bool = False) -> None:
         self.flow = flow
+        self._sync_switcher(flow.id)
         if reset_skip:
             self.skip_count = 0
         self.skip_count = max(0, min(self.skip_count, max(0, len(flow.nodes) - 1)))

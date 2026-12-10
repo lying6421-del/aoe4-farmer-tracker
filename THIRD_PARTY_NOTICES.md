@@ -9,6 +9,7 @@
 | Qt Core / Gui / Widgets 等实际打包模块 | 桌面界面 | 随本地 Qt for Python 构建 | 对应模块适用的 Qt 与第三方许可；https://doc.qt.io/qt-6/licenses-used-in-qt.html |
 | keyboard | 全局快捷键 | 0.13.5 | MIT；https://github.com/boppreh/keyboard |
 | Pillow | 图像资源处理依赖 | 12.3.0 | MIT-CMU 及其列明的附属许可；https://python-pillow.github.io/ |
+| pypinyin | 流程搜索的中文拼音转换 | 0.55.0 | MIT，https://github.com/mozillazg/python-pinyin |
 | PyInstaller | 构建工具与引导程序 | 6.22.3 | GPLv2-or-later，含打包分发例外；https://pyinstaller.org/en/stable/license.html |
 | pytest | 开发测试工具 | 9.2.0 | MIT；https://docs.pytest.org/ |
 

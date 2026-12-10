@@ -3,14 +3,14 @@
 from pathlib import Path
 
 project_dir = Path(SPECPATH).resolve()
-APP_VERSION = "1.6"
+APP_VERSION = "1.7"
 
 analysis = Analysis(
     [str(project_dir / "app.py")],
     pathex=[str(project_dir)],
     binaries=[],
     datas=[(str(project_dir / "assets"), "assets")],
-    hiddenimports=[],
+    hiddenimports=["pypinyin"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
