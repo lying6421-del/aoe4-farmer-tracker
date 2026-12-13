@@ -3,7 +3,7 @@
 from pathlib import Path
 
 project_dir = Path(SPECPATH).resolve()
-APP_VERSION = "1.7"
+APP_VERSION = "2.0"
 
 analysis = Analysis(
     [str(project_dir / "app.py")],

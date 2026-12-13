@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from datetime import datetime
@@ -10,10 +11,10 @@ from PySide6.QtCore import QEvent, QEventLoop, QLocale, QPointF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
-from aoe4_helper import __version__
+from aoe4_helper import __version__, i18n
 from aoe4_helper.editor import EditorWindow, NodeCard
 from aoe4_helper.resources import app_icon
-from aoe4_helper.storage import default_data_root
+from aoe4_helper.storage import FlowRepository, default_data_root
 
 
 def install_exception_handler() -> None:
@@ -31,8 +32,8 @@ def install_exception_handler() -> None:
             pass
         QMessageBox.critical(
             None,
-            f"程序错误 - AoE4 流程助手 v{__version__}",
-            f"程序遇到未处理的错误：\n{exception}\n\n详细信息已写入 crash.log。",
+            i18n.tr("msg_crash_title", version=__version__),
+            i18n.tr("msg_crash_text", error=exception),
         )
 
     sys.excepthook = handle_exception
@@ -121,8 +122,11 @@ def run_selftest(window: EditorWindow) -> dict:
         notes = overlay.findChildren(QLabel, "CompactNote")
         results["note_labels"] = len(notes)
         overlay_cards = overlay.findChildren(CompactNode)
-        if overlay_cards:
-            target = overlay_cards[0]
+        target = next(
+            (card for card in overlay_cards if card.findChildren(QLabel, "CompactNote")),
+            None,
+        )
+        if target is not None:
             labels = [label for label in target.findChildren(QLabel) if label.text()]
             note = next((label for label in labels if label.objectName() == "CompactNote"), None)
             if note is not None:
@@ -172,6 +176,42 @@ def run_selftest(window: EditorWindow) -> dict:
     cards = window.canvas.findChildren(NodeCard)
     if cards:
         results["eco_keys_england"] = sorted(cards[0].eco_spins.keys())
+    # v1.12：建造行——与其他资源一样计入农民总数并联动产农耗时；归 0 时编码恢复四位
+    if flow and cards:
+        card = cards[0]
+        node = flow.nodes[0]
+        node.build = 0
+        base_code = node.code
+        base_villagers = node.villager_count
+        base_time = node.time_seconds
+        card.build_spin.setValue(3)
+        _pump(80)
+        results["build_row_works"] = (
+            node.build == 3
+            and node.code == base_code[:4] + "3"
+            and len(node.code) == 5
+            and node.villager_count == node.total == base_villagers + 3
+            and node.time_seconds == base_time + 3 * flow.tc_seconds
+        )
+        results["build_overlay_shown"] = True
+        if overlay:
+            overlay.set_flow(flow, reset_skip=True)
+            _pump(150)
+            compact = overlay.findChildren(CompactNode)
+            if compact:
+                labels = [c.text() for c in compact[0].findChildren(QLabel)]
+                results["build_overlay_shown"] = "3" in labels and base_code[:4] + "3" in labels
+        card.build_spin.setValue(0)
+        _pump(80)
+        results["build_code_reset"] = node.build == 0 and node.code == base_code and len(node.code) == 4
+        # v1.10：建造数为 0 时悬浮窗不展示建造列，卡片收窄
+        results["build_overlay_hidden"] = False
+        if overlay:
+            overlay.set_flow(flow, reset_skip=True)
+            _pump(150)
+            compact = overlay.findChildren(CompactNode)
+            if compact:
+                results["build_overlay_hidden"] = compact[0].card_width == CompactNode.CARD_BASE_WIDTH
     # 悬浮窗展示特色经济单位
     if flow and overlay:
         flow.civilization = "中国"
@@ -195,14 +235,96 @@ def run_selftest(window: EditorWindow) -> dict:
 def main() -> int:
     QLocale.setDefault(QLocale("C"))
     install_exception_handler()
+    # 语言在 QApplication / EditorWindow 之前确定，全部界面按当前语言创建
+    i18n.configure(FlowRepository().load_settings())
+    if "--icontest" in sys.argv:
+        i18n.set_language(sys.argv[sys.argv.index("--icontest") + 1])
+    if "--icontest-restart" in sys.argv:
+        # 语言在 EditorWindow 之前设置；重启动作在窗口创建后执行
+        i18n.set_language(sys.argv[sys.argv.index("--icontest-restart") + 1])
     application = QApplication(sys.argv)
-    application.setApplicationName("AoE4 流程助手")
-    application.setApplicationDisplayName("AoE4 流程助手")
+    application.setApplicationName(i18n.tr("app_name"))
+    application.setApplicationDisplayName(i18n.tr("app_name"))
     application.setOrganizationName("AoE4FlowHelper")
     application.setWindowIcon(app_icon())
     application.setQuitOnLastWindowClosed(False)
 
     window = EditorWindow()
+    if "--icontest-restart" in sys.argv:
+        # 单文件重启链路自检：--icontest-restart <lang> <out.json> <legacy|fixed>
+        import os as _os
+
+        from PySide6.QtCore import QProcess
+
+        rindex = sys.argv.index("--icontest-restart")
+        rlang, rout, rmode = sys.argv[rindex + 1 : rindex + 4]
+        import os as _os
+
+        _os.environ["ICONTEST_PARENT_MEIPASS"] = getattr(sys, "_MEIPASS", "none")
+        _os.environ["ICONTEST_PARENT_MEIPASS2"] = _os.environ.get("_MEIPASS2", "none")
+        window.show()
+        _pump(300)
+        if window.dirty:
+            window.save_current(silent=True)
+        if rmode == "fixed":
+            for var in ("_PYI_APPLICATION_HOME_DIR", "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"):
+                _os.environ.pop(var, None)  # 修复后的重启方式
+        QProcess.startDetached(sys.executable, ["--icontest", rlang, rout])
+        window.close()
+        return 0
+    if "--icontest" in sys.argv:
+        # 冻结环境图标对比自检：--icontest <lang> <out.json>
+        index = sys.argv.index("--icontest")
+        results: dict[str, object] = {
+            "lang": i18n.current_language(),
+            "meipass": getattr(sys, "_MEIPASS", "none"),
+            "env_meipass2": os.environ.get("_MEIPASS2", "none"),
+            "parent_meipass": os.environ.get("ICONTEST_PARENT_MEIPASS", "none"),
+            "parent_meipass2": os.environ.get("ICONTEST_PARENT_MEIPASS2", "none"),
+        }
+        try:
+            from PySide6.QtWidgets import QLabel, QToolButton
+
+            window.show()
+            _pump(400)
+            flow = window.current_flow
+            if flow and flow.nodes:
+                flow.nodes[0].buildings = {"barracks": 1}
+                flow.nodes[0].units = {"spearman": 2}
+                window._load_flow(flow)
+                _pump(200)
+            markers = [m for m in window.findChildren(QToolButton) if m.objectName() == "ResourceMarker"]
+            results["markers"] = len(markers)
+            results["markers_null"] = sum(1 for m in markers if m.icon().isNull())
+            results["icon_labels"] = sum(
+                1 for l in window.findChildren(QLabel) if not l.pixmap().isNull()
+            )
+            from aoe4_helper.overlay import CompactNode
+
+            window.show_overlay()
+            _pump(300)
+            results["overlay_cards"] = len(window.overlay.findChildren(CompactNode)) if window.overlay else 0
+            if window.overlay:
+                chips = [
+                    l
+                    for l in window.overlay.findChildren(QLabel)
+                    if l.objectName().startswith(("Resource", "Unit", "Building", "Eco"))
+                    or l.pixmap().isNull()
+                ]
+                pix_ok = [l for l in window.overlay.findChildren(QLabel) if not l.pixmap().isNull()]
+                results["overlay_icon_labels"] = len(pix_ok)
+                results["overlay_null_named"] = [
+                    l.objectName() for l in chips if not l.pixmap().isNull() and l.objectName()
+                ][:6]
+        except Exception as error:  # noqa: BLE001
+            results["icontest_crashed"] = f"{type(error).__name__}: {error}"
+            traceback.print_exc()
+        output = Path(sys.argv[index + 2]) if len(sys.argv) > index + 2 else None
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+        window.close()
+        return 0
     if "--selftest" in sys.argv:
         index = sys.argv.index("--selftest")
         output = Path(sys.argv[index + 1]) if len(sys.argv) > index + 1 else None

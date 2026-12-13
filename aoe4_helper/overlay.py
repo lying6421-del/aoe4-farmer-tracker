@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QMouseEvent, QPainter, QPainterPath, QPen, QPolygon
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QMouseEvent, QPainter, QPainterPath, QPen, QPolygon
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -17,20 +17,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import tr, tr_age, tr_building, tr_eco_unit, tr_resource, tr_unit
 from .models import (
     AGE_COLORS,
     AGE_KEYS,
-    AGE_NAMES,
     BUILDING_KEYS,
-    BUILDING_NAMES,
     ECO_UNIT_KEYS,
-    ECO_UNIT_NAMES,
     UNIT_KEYS,
-    UNIT_NAMES,
     BuildFlow,
     BuildNode,
     RESOURCE_KEYS,
-    RESOURCE_NAMES,
     format_time,
 )
 from .resources import building_pixmap, eco_unit_pixmap, resource_pixmap, unit_pixmap
@@ -95,8 +91,8 @@ class MarkedResourceIcon(QLabel):
         self.setPixmap(resource_pixmap(key, size.width(), size.height()))
         self.setFixedSize(size)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        name = RESOURCE_NAMES[key]
-        self.setToolTip(f"TC 新补农民默认去采{name}" if marked else name)
+        name = tr_resource(key)
+        self.setToolTip(tr("icon_marked_tooltip", name=name) if marked else name)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -113,7 +109,9 @@ class MarkedResourceIcon(QLabel):
 
 
 class CompactNode(QFrame):
-    CARD_WIDTH = 158
+    CARD_WIDTH = 178  # 含建造列的卡片宽度（v1.9；v1.10 起建造为 0 时用 CARD_BASE_WIDTH）
+    CARD_BASE_WIDTH = 158  # 不含建造列的基础宽度
+    BUILD_COLUMN_WIDTH = 20  # 建造列占用的额外宽度
     BASE_HEIGHT = 150
     FLAG_HEIGHT = 14  # 顶部时代旗带高度（scale=1 时）
     ROW_HEIGHT = 28
@@ -169,32 +167,40 @@ class CompactNode(QFrame):
         height = self.BASE_HEIGHT + self.FLAG_HEIGHT
         height += (reserved_buildings + reserved_units + reserved_eco) * self.ROW_HEIGHT
         height += note_rows * self.NOTE_ROW_HEIGHT
-        self.setFixedSize(round(self.CARD_WIDTH * scale), round(height * scale))
+        # v1.10：建造数为 0 时不展示建造列，卡片相应收窄
+        self.card_width = self.CARD_BASE_WIDTH + (self.BUILD_COLUMN_WIDTH if node.build > 0 else 0)
+        self.setFixedSize(round(self.card_width * scale), round(height * scale))
 
-        tooltip_lines = [f"时代：{AGE_NAMES[self._age]}", node.note or node.title]
+        tooltip_lines = [tr("tooltip_age", age=tr_age(self._age)), node.note or node.title]
+        if node.build > 0:
+            tooltip_lines.append(tr("tooltip_builders", n=node.build))
         if node.has_new_villager_marker:
-            tooltip_lines.append(f"TC 新补农民 → {RESOURCE_NAMES[node.new_villager_resource]}")
-        for entries, names, attribute, label in (
-            (building_entries, BUILDING_NAMES, "buildings", "建筑"),
-            (unit_entries, UNIT_NAMES, "units", "单位"),
-            (eco_entries, ECO_UNIT_NAMES, "eco_units", "特色经济单位"),
+            tooltip_lines.append(tr("tooltip_new_villager", res=tr_resource(node.new_villager_resource)))
+        for entries, name_fn, attribute, label_key in (
+            (building_entries, tr_building, "buildings", "tooltip_buildings"),
+            (unit_entries, tr_unit, "units", "tooltip_units"),
+            (eco_entries, tr_eco_unit, "eco_units", "section_eco"),
         ):
             if not entries:
                 continue
             parts: list[str] = []
             for key, value in entries:
                 before = getattr(previous, attribute, {}).get(key, 0) if previous else 0
-                text = f"{value}{names[key]}"
+                text = tr("tooltip_count_name", n=value, name=name_fn(key))
                 if value - before > 0:
-                    text += f"（本阶段补{value - before}）"
+                    text += tr("tooltip_phase_add", n=value - before)
                 parts.append(text)
-            tooltip_lines.append(f"{label}：" + "、".join(parts))
+            tooltip_lines.append(
+                tr("tooltip_section_line", label=tr(label_key), items=tr("list_separator").join(parts))
+            )
         if previous is not None and node.villager_count > previous.villager_count:
             added = node.villager_count - previous.villager_count
             if node.has_new_villager_marker:
-                tooltip_lines.append(f"本阶段新补 {added} 农 → {RESOURCE_NAMES[node.new_villager_resource]}")
+                tooltip_lines.append(
+                    tr("tooltip_vills_added_to", n=added, res=tr_resource(node.new_villager_resource))
+                )
             else:
-                tooltip_lines.append(f"本阶段新补 {added} 农")
+                tooltip_lines.append(tr("tooltip_vills_added", n=added))
         self.setToolTip("\n".join(tooltip_lines))
 
         layout = QVBoxLayout(self)
@@ -202,7 +208,7 @@ class CompactNode(QFrame):
         layout.setContentsMargins(9, 7 + round(self.FLAG_HEIGHT * scale), 9, 7)
         layout.setSpacing(2)
 
-        time_label = QLabel(f"{format_time(node.time_seconds)}  ·  {node.villager_count}农")
+        time_label = QLabel(tr("compact_time", time=format_time(node.time_seconds), n=node.villager_count))
         time_label.setObjectName("CompactTime")
         time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         time_label.setStyleSheet(f"font-size: {max(9, round(13 * scale))}px; font-weight: 700;")
@@ -217,14 +223,26 @@ class CompactNode(QFrame):
         code = QLabel(node.code)
         code.setObjectName("CompactCode")
         code.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        code.setStyleSheet(f"font-size: {max(15, round(24 * scale))}px; font-weight: 700;")
+        # v1.11：编码含两位数（斜杠格式）时字号等比缩小，保证完整展示
+        code_font = QFont()
+        code_font.setBold(True)
+        available = round(self.card_width * scale) - 10
+        size = max(15, round(24 * scale))
+        while size > 10:
+            code_font.setPixelSize(size)
+            if QFontMetrics(code_font).horizontalAdvance(node.code) <= available:
+                break
+            size -= 1
+        code.setFont(code_font)
         layout.addWidget(code)
 
         resources = QGridLayout()
         resources.setContentsMargins(0, 2, 0, 0)
         resources.setHorizontalSpacing(4)
         resources.setVerticalSpacing(0)
-        for column, key in enumerate(RESOURCE_KEYS):
+        # v1.10：建造列仅在建造数 > 0 时展示；图标支持金色标记（新产农民去建造）
+        resource_keys = list(RESOURCE_KEYS) + (["build"] if node.build > 0 else [])
+        for column, key in enumerate(resource_keys):
             icon = MarkedResourceIcon(
                 key,
                 QSize(round(32 * scale), round(26 * scale)),
@@ -238,15 +256,15 @@ class CompactNode(QFrame):
             resources.addWidget(count, 1, column)
         layout.addLayout(resources)
 
-        for entries, names, pixmap_fn, rows in (
-            (building_entries, BUILDING_NAMES, building_pixmap, reserved_buildings),
-            (unit_entries, UNIT_NAMES, unit_pixmap, reserved_units),
-            (eco_entries, ECO_UNIT_NAMES, eco_unit_pixmap, reserved_eco),
+        for entries, name_fn, pixmap_fn, rows in (
+            (building_entries, tr_building, building_pixmap, reserved_buildings),
+            (unit_entries, tr_unit, unit_pixmap, reserved_units),
+            (eco_entries, tr_eco_unit, eco_unit_pixmap, reserved_eco),
         ):
             if rows <= 0:
                 continue
             if not entries:
-                placeholder = QLabel("无")
+                placeholder = QLabel(tr("compact_none"))
                 placeholder.setObjectName("CompactHint")
                 placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 placeholder.setFixedHeight(round(rows * self.ROW_HEIGHT * scale))
@@ -266,7 +284,7 @@ class CompactNode(QFrame):
                 icon = QLabel()
                 icon.setPixmap(pixmap_fn(key, round(22 * scale), round(22 * scale)))
                 icon.setFixedSize(round(23 * scale), round(23 * scale))
-                icon.setToolTip(names[key])
+                icon.setToolTip(name_fn(key))
                 cell_layout.addWidget(icon)
                 count = QLabel(f"×{count_value}")
                 count.setObjectName("CompactCount")
@@ -435,7 +453,7 @@ class FlowPopup(QFrame):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(4)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("搜索流程（支持拼音）…")
+        self.search.setPlaceholderText(tr("popup_search_placeholder"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         self.search.returnPressed.connect(self._activate_first)
@@ -511,7 +529,7 @@ class FlowOverlay(QWidget):
         self.flow: BuildFlow | None = None
         self.skip_count = 0
         self._flows: list[BuildFlow] = []
-        self.setWindowTitle("AoE4 流程悬浮窗")
+        self.setWindowTitle(tr("overlay_window_title"))
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -535,7 +553,7 @@ class FlowOverlay(QWidget):
         bar_layout = QHBoxLayout(bar)
         bar_layout.setContentsMargins(4, 0, 0, 0)
         bar_layout.setSpacing(6)
-        self.title_label = DragLabel("AoE4 流程助手")
+        self.title_label = DragLabel(tr("app_name"))
         self.title_label.setObjectName("OverlayTitle")
         self.title_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.title_label.dragged.connect(self._drag_window)
@@ -544,24 +562,24 @@ class FlowOverlay(QWidget):
         self.hotkey_label = QLabel()
         self.hotkey_label.setObjectName("OverlayHint")
         bar_layout.addWidget(self.hotkey_label)
-        edit_button = QPushButton("编辑")
-        edit_button.setToolTip("返回流程编辑器")
+        edit_button = QPushButton(tr("overlay_edit"))
+        edit_button.setToolTip(tr("overlay_edit_tooltip"))
         edit_button.clicked.connect(self.edit_requested.emit)
         bar_layout.addWidget(edit_button)
-        hide_button = QPushButton("隐藏")
-        hide_button.setToolTip("隐藏悬浮窗，可按全局快捷键重新显示")
+        hide_button = QPushButton(tr("overlay_hide"))
+        hide_button.setToolTip(tr("overlay_hide_tooltip"))
         hide_button.clicked.connect(self.hide_requested.emit)
         bar_layout.addWidget(hide_button)
         # 流程切换按钮：点击弹出流程选择菜单（顶部搜索 + 可滚动列表）
         self.switch_button = FlowSwitchButton()
-        self.switch_button.setToolTip("选择流程库中的其他流程")
+        self.switch_button.setToolTip(tr("overlay_switch_tooltip"))
         self.switch_button.clicked.connect(self._open_flow_popup)
         bar_layout.addWidget(self.switch_button)
         self.flow_popup: FlowPopup | None = None
         self.drag_spacer = DragLabel("")
         self.drag_spacer.setObjectName("OverlayDragArea")
         self.drag_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.drag_spacer.setToolTip("拖动移动悬浮窗位置")
+        self.drag_spacer.setToolTip(tr("overlay_drag_tooltip"))
         self.drag_spacer.dragged.connect(self._drag_window)
         bar_layout.addWidget(self.drag_spacer, 1)
         root_layout.addWidget(bar)
@@ -651,7 +669,7 @@ class FlowOverlay(QWidget):
         self.skip_count = max(0, min(self.skip_count, max(0, len(flow.nodes) - 1)))
         title = f"{flow.name}  ·  {flow.civilization}"
         if self.skip_count:
-            title += f"  ·  已省略前{self.skip_count}步"
+            title += tr("overlay_skipped_suffix", n=self.skip_count)
         self.title_label.setText(title)
         while self.content_layout.count():
             item = self.content_layout.takeAt(0)
@@ -706,7 +724,21 @@ class FlowOverlay(QWidget):
         scale = float(self.settings.get("overlay_scale", 1.0))
         visible_nodes = self.flow.nodes[self.skip_count:] if self.flow else []
         count = max(1, len(visible_nodes))
-        content_width = count * round(CompactNode.CARD_WIDTH * scale) + max(0, count - 1) * round(25 * scale) + 42
+        # v1.10：按每张卡片实际宽度求和（建造数为 0 的卡片更窄）
+        content_width = (
+            sum(
+                round(
+                    (
+                        CompactNode.CARD_BASE_WIDTH
+                        + (CompactNode.BUILD_COLUMN_WIDTH if node.build > 0 else 0)
+                    )
+                    * scale
+                )
+                for node in visible_nodes
+            )
+            + max(0, count - 1) * round(25 * scale)
+            + 42
+        )
         maximum_width = round(available.width() * 0.94) if available else 1400
         width = min(max(round(520 * scale), content_width), maximum_width)
         building_rows = max(
