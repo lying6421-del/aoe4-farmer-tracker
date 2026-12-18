@@ -4,7 +4,7 @@
 
 一个用于《帝国时代 IV》的 Windows 桌面流程记录工具。把农民资源分配、建筑与单位目标写成节点，在游戏中通过悬浮窗查看，练习自己的 Build Order。
 
-[下载 Windows x64 v1.6 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe) · [使用说明](docs/USER_GUIDE.md) · [常见问题](docs/FAQ.md) · [反馈问题](https://github.com/lying6421-del/aoe4-farmer-tracker/issues/new/choose)
+[最新版 Windows x64 下载](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/latest) · [使用说明（v1.6）](docs/USER_GUIDE.md) · [常见问题（v1.6）](docs/FAQ.md) · [反馈问题](https://github.com/lying6421-del/aoe4-farmer-tracker/issues/new/choose)
 
 ![流程编辑器](docs/images/editor.png)
 
@@ -25,12 +25,14 @@
 
 ## 下载与运行
 
-1. 下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe)。
+1. 打开 [最新版发布页](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/latest)，下载 Windows x64 单文件程序（.exe）。
 2. 下载完成后直接运行，无需解压或另外安装 Python。
 3. 程序会请求管理员权限，请核对下载来源后启动。
 4. 先选择内置示例或新建流程，再到「窗口 → 悬浮窗与快捷键设置」设置顺手的按键。
 
 当前提供 Windows x64 程序；本次本地验证环境为 Windows 11 x64。尚未提供 macOS、Linux 或 ARM64 安装包。
+
+历史版：[下载 v1.6 Windows x64 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v1.6/AoE4-Flow-Helper-v1.6-Windows-x64.exe)。
 
 ## 三步上手
 
@@ -81,7 +83,7 @@
 - 默认数据目录为 `%LOCALAPPDATA%\AoE4FlowHelper`；如果设置了 `AOE4_FLOW_HOME` 环境变量，则使用该目录。
 - 仓库的 [examples](examples/) 提供结构示例，可以通过「导入」打开。示例用于熟悉界面，具体打法请按对局调整。
 
-更多细节见 [使用说明](docs/USER_GUIDE.md)、[流程格式](docs/FLOW_FORMAT.md) 和 [本地数据说明](docs/PRIVACY.md)。
+更多细节见 [使用说明（v1.6）](docs/USER_GUIDE.md)、[流程格式](docs/FLOW_FORMAT.md) 和 [本地数据说明](docs/PRIVACY.md)。
 
 ## 从源码运行
 
