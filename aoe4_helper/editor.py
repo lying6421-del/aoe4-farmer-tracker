@@ -1,11 +1,15 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import copy
+import json
+import os
+import sys
 import time
+import zipfile
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QLocale, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QPoint, QPointF, QLocale, QProcess, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -20,6 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QAbstractItemView,
     QApplication,
     QCalendarWidget,
     QComboBox,
@@ -51,25 +56,35 @@ from PySide6.QtWidgets import (
 )
 
 from .hotkey import GlobalHotkey
-from .cheats import CHEAT_CATEGORIES, CHEAT_USAGE_TIP
+from .cheats import CHEAT_CATEGORIES
+from .i18n import (
+    configure as configure_language,
+    current_language,
+    set_language,
+    difficulty_storage,
+    strategy_storage,
+    tr,
+    tr_age,
+    tr_building,
+    tr_difficulty,
+    tr_eco_unit,
+    tr_resource,
+    tr_strategy,
+    tr_unit,
+)
 from .models import (
     AGE_COLORS,
     AGE_KEYS,
-    AGE_NAMES,
     ALL_CIVILIZATIONS,
     BASE_CIVILIZATIONS,
     BUILDING_KEYS,
-    BUILDING_NAMES,
     ECO_UNIT_KEYS,
-    ECO_UNIT_NAMES,
     UNIT_KEYS,
-    UNIT_NAMES,
     VARIANT_CIVILIZATIONS,
     eco_units_for_civ,
     BuildFlow,
     BuildNode,
     RESOURCE_KEYS,
-    RESOURCE_NAMES,
     count_delta,
     format_time,
     new_id,
@@ -90,6 +105,14 @@ def force_latin_numerals(spin: QSpinBox) -> QSpinBox:
     return spin
 
 
+class NoWheelSpinBox(QSpinBox):
+    """禁用滚轮改值的数值框：滚轮事件忽略并交给父级（页面正常滚动），
+    只保留上下按钮和手动输入两种改值方式，防止编辑时误触。"""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
+
+
 class ResourceMarker(QToolButton):
     """资源图标按钮：点击切换「TC 新补农民默认去采该资源」。"""
 
@@ -106,11 +129,11 @@ class ResourceMarker(QToolButton):
         self._refresh_tooltip()
 
     def _refresh_tooltip(self, *_args) -> None:
-        name = RESOURCE_NAMES[self.key]
+        name = tr_resource(self.key)
         if self.isChecked():
-            self.setToolTip(f"{name}：已标记为 TC 新补农民的默认采集资源，点击取消标记")
+            self.setToolTip(tr("marker_tooltip_on", name=name))
         else:
-            self.setToolTip(f"{name}：点击图标标记「TC 新补农民默认去采{name}」")
+            self.setToolTip(tr("marker_tooltip_off", name=name))
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -175,7 +198,7 @@ class CollapsibleSection(QWidget):
         header.setSpacing(4)
         self.toggle = SectionToggle(self)
         self.toggle.setChecked(expanded)
-        self.toggle.setToolTip("点击展开 / 收起")
+        self.toggle.setToolTip(tr("section_toggle_tooltip"))
         header.addWidget(self.toggle)
         title_label = QLabel(title)
         title_label.setObjectName("NodeTotal")
@@ -214,12 +237,12 @@ class AgeFlag(QWidget):
         self.setFixedSize(92, 22)
         # 旗帜只是展示标签，不拦截鼠标，避免挡住下方的标题输入框
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setToolTip(AGE_NAMES[self.age])
+        self.setToolTip(tr_age(self.age))
 
     def set_age(self, age: str) -> None:
         if age in AGE_KEYS and age != self.age:
             self.age = age
-            self.setToolTip(AGE_NAMES[self.age])
+            self.setToolTip(tr_age(self.age))
             self.update()
 
     def paintEvent(self, event) -> None:
@@ -247,7 +270,7 @@ class AgeFlag(QWidget):
         painter.drawText(
             QRect(0, 0, width - tip + 4, height),
             Qt.AlignmentFlag.AlignCenter,
-            AGE_NAMES[self.age],
+            tr_age(self.age),
         )
 
 
@@ -278,12 +301,12 @@ class NodeCard(QFrame):
         layout.setSpacing(6)
 
         header = QHBoxLayout()
-        number = QLabel(f"节点 {index + 1:02d}")
+        number = QLabel(tr("node_number", n=f"{index + 1:02d}"))
         number.setObjectName("NodeNumber")
         header.addWidget(number)
         self.title_edit = QLineEdit(node.title)
         self.title_edit.setObjectName("NodeTitle")
-        self.title_edit.setPlaceholderText("阶段名称")
+        self.title_edit.setPlaceholderText(tr("node_title_placeholder"))
         self.title_edit.setMaxLength(40)
         header.addWidget(self.title_edit, 1)
         layout.addLayout(header)
@@ -291,30 +314,30 @@ class NodeCard(QFrame):
         timing = QGridLayout()
         timing.setHorizontalSpacing(6)
         timing.setVerticalSpacing(3)
-        timing.addWidget(QLabel("时间"), 0, 0)
+        timing.addWidget(QLabel(tr("label_time")), 0, 0)
         self.time_edit = QLineEdit(format_time(node.time_seconds))
         self.time_edit.setFixedWidth(64)
-        self.time_edit.setToolTip("格式为 mm:ss，例如 03:20；修改下方资源后会按产农耗时自动重算")
+        self.time_edit.setToolTip(tr("time_tooltip"))
         timing.addWidget(self.time_edit, 0, 1)
-        villager_label = QLabel("农民数")
-        villager_label.setToolTip("农民数自动统计，时间自动换算")
+        villager_label = QLabel(tr("label_villagers"))
+        villager_label.setToolTip(tr("villagers_tooltip"))
         timing.addWidget(villager_label, 0, 2)
         # 只读展示：四项资源之和，不可编辑（QSpinBox 只读在自定义样式下不渲染文本，改用只读输入框）
-        self.villager_value = QLineEdit(f"{node.total} 农")
+        self.villager_value = QLineEdit(tr("villager_value", n=node.total))
         self.villager_value.setObjectName("ReadonlyValue")
         self.villager_value.setReadOnly(True)
         self.villager_value.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.villager_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.villager_value.setFixedWidth(66)
-        self.villager_value.setToolTip("自动统计下方四项资源的农民之和，不可编辑；修改资源后时间按产农耗时自动换算")
+        self.villager_value.setToolTip(tr("villager_value_tooltip"))
         timing.addWidget(self.villager_value, 0, 3)
         # 时代选择：决定右上角旗帜标签的颜色
-        timing.addWidget(QLabel("时代"), 1, 0)
+        timing.addWidget(QLabel(tr("label_age")), 1, 0)
         self.age_combo = QComboBox()
         for key in AGE_KEYS:
-            self.age_combo.addItem(AGE_NAMES[key], key)
+            self.age_combo.addItem(tr_age(key), key)
         self.age_combo.setCurrentIndex(AGE_KEYS.index(node.age if node.age in AGE_KEYS else "dark"))
-        self.age_combo.setToolTip("选择节点所处时代，右上角旗帜标签随时代变色")
+        self.age_combo.setToolTip(tr("age_combo_tooltip"))
         timing.addWidget(self.age_combo, 1, 1, 1, 3)
         layout.addLayout(timing)
 
@@ -334,58 +357,75 @@ class NodeCard(QFrame):
             marker.toggled.connect(lambda checked, resource=key: self._marker_toggled(resource, checked))
             self.resource_markers[key] = marker
             resource_grid.addWidget(marker, row, 0)
-            name = QLabel(RESOURCE_NAMES[key])
+            name = QLabel(tr_resource(key))
             resource_grid.addWidget(name, row, 1)
-            spin = force_latin_numerals(QSpinBox())
+            spin = force_latin_numerals(NoWheelSpinBox())
             spin.setRange(0, 99)
-            spin.setSuffix(" 农")
+            spin.setSuffix(tr("suffix_vills"))
             spin.setValue(getattr(node, key))
             spin.setFixedWidth(88)
             spin.valueChanged.connect(lambda value, resource=key: self._resource_changed(resource, value))
             self.resource_spins[key] = spin
             resource_grid.addWidget(spin, row, 2)
+        # v1.9：建造行（石头下方）——建造农民数，计入编码第五位，不计入农民总数
+        # v1.10：图标升级为可点击金色标记（新产农民去建造）
+        build_row = len(RESOURCE_KEYS)
+        build_marker = ResourceMarker("build")
+        build_marker.setChecked(node.new_villager_resource == "build")
+        self.resource_markers["build"] = build_marker
+        build_marker.toggled.connect(lambda checked: self._marker_toggled("build", checked))
+        resource_grid.addWidget(build_marker, build_row, 0)
+        build_name = QLabel(tr_resource("build"))
+        resource_grid.addWidget(build_name, build_row, 1)
+        self.build_spin = force_latin_numerals(NoWheelSpinBox())
+        self.build_spin.setRange(0, 99)
+        self.build_spin.setSuffix(tr("suffix_vills"))
+        self.build_spin.setValue(node.build)
+        self.build_spin.setFixedWidth(88)
+        self.build_spin.valueChanged.connect(self._build_changed)
+        resource_grid.addWidget(self.build_spin, build_row, 2)
         layout.addLayout(resource_grid)
 
         code_row = QHBoxLayout()
-        code_label = QLabel("编码")
+        code_label = QLabel(tr("label_code"))
         code_label.setObjectName("NodeTotal")
         code_row.addWidget(code_label)
-        # 编码只读：由肉/木/金/石四项资源数自动汇总，不允许手动编辑
+        # 编码只读：由肉/木/金/石四项资源数+建造农民数自动汇总，不允许手动编辑
         self.code_edit = QLineEdit(node.code)
         self.code_edit.setObjectName("CodeEdit")
         self.code_edit.setReadOnly(True)
         self.code_edit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.code_edit.setToolTip("肉、木、金、石四位编码，由下方资源数自动汇总，不可编辑")
+        self.code_edit.setToolTip(tr("code_tooltip"))
         code_row.addWidget(self.code_edit, 1)
         layout.addLayout(code_row)
 
         self.building_spins, self.building_section = self._build_count_section(
             layout,
-            "军事建筑",
-            "本阶段需要建造的军事建筑数量（相对上一节点自动累计）",
+            tr("section_buildings"),
+            tr("section_buildings_tooltip"),
             BUILDING_KEYS,
-            BUILDING_NAMES,
+            tr_building,
             building_pixmap,
             node.buildings,
-            "座",
+            tr("suffix_buildings"),
             self._building_changed,
         )
         self.unit_spins, self.unit_section = self._build_count_section(
             layout,
-            "军事单位",
-            "本阶段需要训练/补出的军事单位数量（相对上一节点自动累计）",
+            tr("section_units"),
+            tr("section_units_tooltip"),
             UNIT_KEYS,
-            UNIT_NAMES,
+            tr_unit,
             unit_pixmap,
             node.units,
-            "个",
+            tr("suffix_count"),
             self._unit_changed,
         )
         self.eco_spins, self.eco_section = self._build_eco_section(layout)
 
         self.note_edit = QPlainTextEdit(node.note)
         self.note_edit.setObjectName("NodeNote")
-        self.note_edit.setPlaceholderText("备注：如4农敲地标、后续补7农伐木…")
+        self.note_edit.setPlaceholderText(tr("note_placeholder"))
         # 高度自适应内容：文案有多长框就有多长；节点总高度超出页面时才出纵向滚动条
         self.note_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.note_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -396,22 +436,22 @@ class NodeCard(QFrame):
         footer.setSpacing(4)
         left_button = QPushButton("←")
         left_button.setObjectName("SmallButton")
-        left_button.setToolTip("左移节点")
+        left_button.setToolTip(tr("tooltip_move_left"))
         left_button.setEnabled(index > 0)
         left_button.clicked.connect(lambda: self.move_requested.emit(self.node.id, -1))
         footer.addWidget(left_button)
         right_button = QPushButton("→")
         right_button.setObjectName("SmallButton")
-        right_button.setToolTip("右移节点")
+        right_button.setToolTip(tr("tooltip_move_right"))
         right_button.setEnabled(index < count - 1)
         right_button.clicked.connect(lambda: self.move_requested.emit(self.node.id, 1))
         footer.addWidget(right_button)
         footer.addStretch(1)
-        duplicate_button = QPushButton("复制")
+        duplicate_button = QPushButton(tr("node_copy"))
         duplicate_button.setObjectName("SmallButton")
         duplicate_button.clicked.connect(lambda: self.duplicate_requested.emit(self.node.id))
         footer.addWidget(duplicate_button)
-        delete_button = QPushButton("删除")
+        delete_button = QPushButton(tr("node_delete"))
         delete_button.setObjectName("SmallButton")
         delete_button.clicked.connect(lambda: self.remove_requested.emit(self.node.id))
         footer.addWidget(delete_button)
@@ -431,7 +471,7 @@ class NodeCard(QFrame):
     def _build_count_grid(
         self,
         keys: tuple[str, ...],
-        names: dict[str, str],
+        name_fn,
         pixmap_fn,
         values: dict[str, int],
         suffix: str,
@@ -450,14 +490,14 @@ class NodeCard(QFrame):
             icon.setPixmap(pixmap_fn(key, 26, 26))
             icon.setFixedSize(28, 28)
             icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            icon.setToolTip(names[key])
+            icon.setToolTip(name_fn(key))
             grid.addWidget(icon, row, column)
-            spin = force_latin_numerals(QSpinBox())
+            spin = force_latin_numerals(NoWheelSpinBox())
             spin.setRange(0, 99)
-            spin.setSuffix(f" {suffix}")
+            spin.setSuffix(f" {suffix}" if suffix else "")
             spin.setValue(values.get(key, 0))
             spin.setFixedWidth(82)
-            spin.setToolTip(f"{names[key]}数量，0表示不需要")
+            spin.setToolTip(tr("count_tooltip", name=name_fn(key)))
             spin.valueChanged.connect(lambda value, item=key: handler(item, value))
             spins[key] = spin
             grid.addWidget(spin, row, column + 1)
@@ -469,13 +509,13 @@ class NodeCard(QFrame):
         label_text: str,
         label_tooltip: str,
         keys: tuple[str, ...],
-        names: dict[str, str],
+        name_fn,
         pixmap_fn,
         values: dict[str, int],
         suffix: str,
         handler,
     ) -> tuple[dict[str, QSpinBox], CollapsibleSection]:
-        content, spins = self._build_count_grid(keys, names, pixmap_fn, values, suffix, handler)
+        content, spins = self._build_count_grid(keys, name_fn, pixmap_fn, values, suffix, handler)
         section = CollapsibleSection(
             label_text,
             label_tooltip,
@@ -494,22 +534,22 @@ class NodeCard(QFrame):
         if keys:
             content, spins = self._build_count_grid(
                 keys,
-                ECO_UNIT_NAMES,
+                tr_eco_unit,
                 eco_unit_pixmap,
                 self.node.eco_units,
-                "个",
+                tr("suffix_count"),
                 self._eco_unit_changed,
             )
         else:
             content = QWidget()
             empty_layout = QVBoxLayout(content)
             empty_layout.setContentsMargins(22, 0, 0, 2)
-            empty = QLabel("当前文明没有特色经济单位")
+            empty = QLabel(tr("eco_empty"))
             empty.setObjectName("Muted")
             empty_layout.addWidget(empty)
         section = CollapsibleSection(
-            "特色经济单位",
-            "当前文明专属的特色经济单位（随最上方的文明下拉菜单切换），只有对应文明才有",
+            tr("section_eco"),
+            tr("section_eco_tooltip"),
             content,
             expanded=any(self.node.eco_units.get(key, 0) > 0 for key in keys),
         )
@@ -521,7 +561,7 @@ class NodeCard(QFrame):
     @staticmethod
     def _update_section_badge(section: CollapsibleSection, values: dict[str, int], keys) -> None:
         total = sum(int(values.get(key, 0)) for key in keys)
-        section.set_badge(f"共 {total}" if total > 0 else "")
+        section.set_badge(tr("badge_total", n=total) if total > 0 else "")
 
     def _reflow(self) -> None:
         self.adjustSize()
@@ -583,10 +623,19 @@ class NodeCard(QFrame):
         self._changed()
 
     def _sync_from_resources(self) -> None:
-        """农民数=四项资源之和，并据此按产农耗时换算时间。"""
+        """农民数=四项资源+建造之和，并据此按产农耗时换算时间。"""
         self.node.villager_count = self.node.total
         self.flow.sync_node(self.node, "villagers")
         self._refresh_timing()
+
+    def _build_changed(self, value: int) -> None:
+        if self._loading:
+            return
+        self.node.build = value
+        self.code_edit.setText(self.node.code)
+        # v1.12：建造与其他资源一样联动农民数与产农耗时
+        self._sync_from_resources()
+        self._changed()
 
     def _marker_toggled(self, resource: str, checked: bool) -> None:
         if self._loading:
@@ -637,6 +686,7 @@ class NodeCard(QFrame):
         self._loading = True
         for key in RESOURCE_KEYS:
             self.resource_spins[key].setValue(getattr(self.node, key))
+        self.build_spin.setValue(self.node.build)
         self.code_edit.setText(self.node.code)
         self._loading = False
 
@@ -645,8 +695,8 @@ class NodeCard(QFrame):
             return
         try:
             self.node.time_seconds = parse_time(self.time_edit.text())
-        except ValueError as error:
-            self.validation_failed.emit(str(error))
+        except ValueError:
+            self.validation_failed.emit(tr("time_invalid"))
             self.time_edit.setText(format_time(self.node.time_seconds))
             return
         self._refresh_timing()
@@ -655,7 +705,7 @@ class NodeCard(QFrame):
     def _refresh_timing(self) -> None:
         self._loading = True
         self.time_edit.setText(format_time(self.node.time_seconds))
-        self.villager_value.setText(f"{self.node.total} 农")
+        self.villager_value.setText(tr("villager_value", n=self.node.total))
         self._loading = False
 
 
@@ -684,17 +734,21 @@ class FlowArrow(QWidget):
         villagers = self.current.villager_count - self.previous.villager_count
         painter.drawText(self.rect().adjusted(0, 115, 0, 0), Qt.AlignmentFlag.AlignHCenter, f"+{format_time(seconds)}")
         sign = "+" if villagers >= 0 else ""
-        painter.drawText(self.rect().adjusted(0, 136, 0, 0), Qt.AlignmentFlag.AlignHCenter, f"{sign}{villagers}农")
+        painter.drawText(
+            self.rect().adjusted(0, 136, 0, 0),
+            Qt.AlignmentFlag.AlignHCenter,
+            tr("arrow_villager_delta", sign=sign, n=villagers),
+        )
         extras: list[str] = []
         for key, change in count_delta(self.previous.buildings, self.current.buildings, BUILDING_KEYS).items():
             if change > 0:
-                extras.append(f"补{change}{BUILDING_NAMES[key]}")
+                extras.append(tr("arrow_added", n=change, name=tr_building(key)))
         for key, change in count_delta(self.previous.units, self.current.units, UNIT_KEYS).items():
             if change > 0:
-                extras.append(f"补{change}{UNIT_NAMES[key]}")
+                extras.append(tr("arrow_added", n=change, name=tr_unit(key)))
         for key, change in count_delta(self.previous.eco_units, self.current.eco_units, ECO_UNIT_KEYS).items():
             if change > 0:
-                extras.append(f"补{change}{ECO_UNIT_NAMES[key]}")
+                extras.append(tr("arrow_added", n=change, name=tr_eco_unit(key)))
         for offset, text in enumerate(extras[:3]):
             painter.drawText(
                 self.rect().adjusted(0, 196 + offset * 18, 0, 0),
@@ -702,7 +756,7 @@ class FlowArrow(QWidget):
                 text,
             )
         if len(extras) > 3:
-            self.setToolTip("本阶段补充：\n" + "\n".join(extras))
+            self.setToolTip(tr("arrow_extras_tooltip", items="\n".join(extras)))
 
 
 class FlowCanvas(QScrollArea):
@@ -734,7 +788,7 @@ class FlowCanvas(QScrollArea):
                 item.widget().deleteLater()
         self.arrows.clear()
         if not flow.nodes:
-            empty = QPushButton("还没有流程节点，点击添加第一个节点")
+            empty = QPushButton(tr("canvas_empty"))
             empty.setMinimumSize(360, 110)
             empty.clicked.connect(self.add_requested.emit)
             self.layout.addWidget(empty, 0, Qt.AlignmentFlag.AlignCenter)
@@ -766,18 +820,18 @@ class CheatDialog(QDialog):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("常用作弊码")
+        self.setWindowTitle(tr("cheat_dialog_title"))
         self.resize(560, 620)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(8)
 
-        title = QLabel("帝国时代4 · 常用作弊码")
+        title = QLabel(tr("cheat_dialog_heading"))
         title.setObjectName("CheatDialogTitle")
         layout.addWidget(title)
 
-        tip = QLabel(CHEAT_USAGE_TIP)
+        tip = QLabel(tr("cheat_usage_tip"))
         tip.setObjectName("CheatTip")
         tip.setWordWrap(True)
         layout.addWidget(tip)
@@ -804,7 +858,7 @@ class CheatDialog(QDialog):
         scroll.setWidget(content)
         layout.addWidget(scroll, 1)
 
-        close_button = QPushButton("关闭")
+        close_button = QPushButton(tr("cheat_close"))
         close_button.setObjectName("Primary")
         close_button.clicked.connect(self.accept)
         layout.addWidget(close_button, 0, Qt.AlignmentFlag.AlignRight)
@@ -822,18 +876,18 @@ class CheatDialog(QDialog):
 
         code = QLabel(entry["code"])
         code.setObjectName("CheatCode")
-        code.setToolTip(f"可用模式：{entry['modes']}")
+        code.setToolTip(tr("cheat_modes_tooltip", modes=entry["modes"]))
         row_layout.addWidget(code)
 
-        copy_button = QPushButton("复制")
+        copy_button = QPushButton(tr("cheat_copy"))
         copy_button.setObjectName("CheatCopyButton")
         copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        copy_button.setToolTip("点击复制作弊码")
+        copy_button.setToolTip(tr("cheat_copy_tooltip"))
 
         def copy_code(checked: bool = False, button: QPushButton = copy_button, text: str = entry["code"]) -> None:
             QApplication.clipboard().setText(text)
-            button.setText("已复制")
-            QTimer.singleShot(1500, lambda: button.setText("复制"))
+            button.setText(tr("cheat_copied"))
+            QTimer.singleShot(1500, lambda: button.setText(tr("cheat_copy")))
 
         copy_button.clicked.connect(copy_code)
         row_layout.addWidget(copy_button)
@@ -846,6 +900,8 @@ class EditorWindow(QMainWindow):
         QLocale.setDefault(QLocale("C"))
         self.repository = repository or FlowRepository()
         self.settings = self.repository.load_settings()
+        # 语言在窗口构建最早期确定：菜单/标签全部按当前语言创建（重启生效方案的加载侧）
+        configure_language(self.settings)
         # 置顶流程 id 列表（按置顶时间倒序：最近置顶的在最前），随设置持久化
         if not isinstance(self.settings.get("pinned_flow_ids"), list):
             self.settings["pinned_flow_ids"] = []
@@ -873,8 +929,9 @@ class EditorWindow(QMainWindow):
         for hotkey in self.hotkeys.values():
             hotkey.registration_failed.connect(self._hotkey_failed)
         self.tray: QSystemTrayIcon | None = None
+        self._force_quit = False
 
-        self.setWindowTitle("AoE4 流程助手 · 编辑模式")
+        self.setWindowTitle(tr("editor_window_title"))
         self.setWindowIcon(app_icon())
         self.setMinimumSize(1100, 780)
         self.resize(1440, 930)
@@ -910,43 +967,80 @@ class EditorWindow(QMainWindow):
                 hotkey.unregister()
 
     def _build_menus(self) -> None:
-        file_menu = self.menuBar().addMenu("文件")
-        new_action = QAction("新建流程", self)
+        file_menu = self.menuBar().addMenu(tr("menu_file"))
+        new_action = QAction(tr("menu_new_flow"), self)
         new_action.setShortcut("Ctrl+N")
         new_action.triggered.connect(self.new_flow)
         file_menu.addAction(new_action)
-        import_action = QAction("导入流程…", self)
+        import_action = QAction(tr("menu_import"), self)
         import_action.triggered.connect(self.import_flow)
         file_menu.addAction(import_action)
-        export_action = QAction("导出当前流程…", self)
+        export_action = QAction(tr("menu_export"), self)
         export_action.triggered.connect(self.export_flow)
         file_menu.addAction(export_action)
         file_menu.addSeparator()
-        save_action = QAction("保存", self)
-        save_action.setShortcut("Ctrl+S")
-        save_action.triggered.connect(self.save_current)
-        file_menu.addAction(save_action)
+        batch_export_action = QAction(tr("menu_batch_export"), self)
+        batch_export_action.triggered.connect(self.batch_export_flows)
+        file_menu.addAction(batch_export_action)
         file_menu.addSeparator()
-        quit_action = QAction("退出", self)
-        quit_action.triggered.connect(self.close)
+        quit_action = QAction(tr("menu_quit"), self)
+        quit_action.triggered.connect(self._quit_app)
         file_menu.addAction(quit_action)
 
-        mode_menu = self.menuBar().addMenu("窗口")
-        overlay_action = QAction("显示 / 隐藏悬浮窗", self)
+        mode_menu = self.menuBar().addMenu(tr("menu_window"))
+        overlay_action = QAction(tr("action_toggle_overlay"), self)
         overlay_action.triggered.connect(self.toggle_overlay)
         mode_menu.addAction(overlay_action)
-        main_window_action = QAction("显示 / 隐藏主页面", self)
+        main_window_action = QAction(tr("action_toggle_main"), self)
         main_window_action.triggered.connect(self.toggle_main_window)
         mode_menu.addAction(main_window_action)
-        mode_menu.addSeparator()
-        settings_action = QAction("悬浮窗与快捷键设置", self)
-        settings_action.triggered.connect(self.open_settings)
-        mode_menu.addAction(settings_action)
-
-        help_menu = self.menuBar().addMenu("帮助")
-        about_action = QAction("关于与使用说明", self)
+        help_menu = self.menuBar().addMenu(tr("menu_help"))
+        # v2.1：帮助菜单新增「设置」入口，打开设置页面（语言/关闭行为/快捷键/悬浮窗）
+        help_settings_action = QAction(tr("menu_settings"), self)
+        help_settings_action.triggered.connect(self.open_settings)
+        help_menu.addAction(help_settings_action)
+        help_menu.addSeparator()
+        about_action = QAction(tr("action_about"), self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+
+    def _switch_language(self, lang: str) -> None:
+        if lang == current_language():
+            return
+        # 弹窗文案按切换前的语言展示：重启前界面其余部分仍是旧语言，保持一致
+        title = tr("menu_language")
+        notice = tr("lang_switch_notice")
+        restart_text = tr("lang_restart_now")
+        later_text = tr("lang_restart_later")
+        set_language(lang)
+        self.settings["language"] = lang
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(notice)
+        restart_button = box.addButton(restart_text, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(later_text, QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not restart_button:
+            return
+        if self.dirty:
+            self.save_current(silent=True)
+        self.repository.save_settings(self.settings)
+        # 单文件打包重启的关键修复：清掉 PyInstaller 引导器的目录复用变量，
+        # 否则新实例会复用本实例的临时目录，本实例退出清理目录时会把新实例
+        # 正在使用的资源（图标等）删掉（PyInstaller 6：_PYI_APPLICATION_HOME_DIR）
+        for var in ("_PYI_APPLICATION_HOME_DIR", "_PYI_PARENT_PROCESS_LEVEL", "_MEIPASS2"):
+            os.environ.pop(var, None)
+        # 语言切换重启必须强制退出旧进程：若 close_to_tray=True，普通 close() 只会隐藏到托盘，
+        # 新进程启动后就会出现两个托盘图标。先隐藏托盘，再以强制退出方式关闭旧窗口。
+        self._force_quit = True
+        if self.tray is not None:
+            self.tray.hide()
+        if getattr(sys, "frozen", False):
+            QProcess.startDetached(sys.executable, [])
+        else:
+            QProcess.startDetached(sys.executable, [sys.argv[0]])
+        self.close()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -963,14 +1057,14 @@ class EditorWindow(QMainWindow):
         side.setSpacing(10)
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
-        title = QLabel("AoE4 流程助手")
+        title = QLabel(tr("app_name"))
         title.setObjectName("AppTitle")
         title_row.addWidget(title)
         # 标题边上的「常用作弊码」小字入口：带下划线，点击弹出作弊码窗口
-        cheat_link = QLabel("常用作弊码")
+        cheat_link = QLabel(tr("cheat_link"))
         cheat_link.setObjectName("CheatLink")
         cheat_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        cheat_link.setToolTip("点击查看常用作弊码清单")
+        cheat_link.setToolTip(tr("cheat_link_tooltip"))
         link_font = cheat_link.font()
         link_font.setUnderline(True)
         cheat_link.setFont(link_font)
@@ -980,33 +1074,33 @@ class EditorWindow(QMainWindow):
         side.addLayout(title_row)
         from . import __version__
 
-        subtitle = QLabel(f"v{__version__} · 记录调配节奏，专注游戏操作")
+        subtitle = QLabel(tr("app_subtitle", version=__version__))
         subtitle.setObjectName("AppSubtitle")
         subtitle.setWordWrap(True)
         side.addWidget(subtitle)
         side.addSpacing(8)
 
-        new_button = QPushButton("＋ 新建流程")
+        new_button = QPushButton(tr("button_new_flow"))
         new_button.setObjectName("Primary")
         new_button.clicked.connect(self.new_flow)
         side.addWidget(new_button)
         file_row = QHBoxLayout()
-        import_button = QPushButton("导入")
+        import_button = QPushButton(tr("button_import"))
         import_button.setObjectName("DarkButton")
         import_button.clicked.connect(self.import_flow)
         file_row.addWidget(import_button)
-        export_button = QPushButton("导出")
+        export_button = QPushButton(tr("button_export"))
         export_button.setObjectName("DarkButton")
         export_button.clicked.connect(self.export_flow)
         file_row.addWidget(export_button)
         side.addLayout(file_row)
 
-        search_label = QLabel("流程库")
+        search_label = QLabel(tr("library_title"))
         search_label.setObjectName("SectionDark")
         side.addWidget(search_label)
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("SearchBox")
-        self.search_edit.setPlaceholderText("搜索名称、文明或类型…")
+        self.search_edit.setPlaceholderText(tr("search_placeholder"))
         self.search_edit.textChanged.connect(self._filter_flows)
         side.addWidget(self.search_edit)
         self.flow_list = QListWidget()
@@ -1021,11 +1115,11 @@ class EditorWindow(QMainWindow):
         side.addWidget(self.flow_list, 1)
 
         manage_row = QHBoxLayout()
-        self.duplicate_flow_button = QPushButton("复制流程")
+        self.duplicate_flow_button = QPushButton(tr("button_duplicate_flow"))
         self.duplicate_flow_button.setObjectName("DarkButton")
         self.duplicate_flow_button.clicked.connect(self.duplicate_current_flow)
         manage_row.addWidget(self.duplicate_flow_button)
-        self.delete_flow_button = QPushButton("删除")
+        self.delete_flow_button = QPushButton(tr("button_delete_flow"))
         self.delete_flow_button.setObjectName("DangerButton")
         self.delete_flow_button.clicked.connect(self.delete_current_flow)
         manage_row.addWidget(self.delete_flow_button)
@@ -1055,7 +1149,7 @@ class EditorWindow(QMainWindow):
         self.name_edit = QLineEdit()
         self.name_edit.setObjectName("FlowName")
         self.name_edit.setMaxLength(80)
-        self.name_edit.setPlaceholderText("输入流程名称")
+        self.name_edit.setPlaceholderText(tr("flow_name_placeholder"))
         name_row.addWidget(self.name_edit, 1)
         self.dirty_label = QLabel()
         self.dirty_label.setObjectName("Dirty")
@@ -1064,27 +1158,30 @@ class EditorWindow(QMainWindow):
 
         attributes = QHBoxLayout()
         attributes.setSpacing(8)
-        attributes.addWidget(QLabel("文明"))
+        attributes.addWidget(QLabel(tr("label_civ")))
         self.civ_combo = QComboBox()
         self.civ_combo.setEditable(False)
         self.civ_combo.setMinimumWidth(150)
-        self.civ_combo.setToolTip("选择文明（含变体文明）；节点的「特色经济单位」随文明切换")
+        self.civ_combo.setToolTip(tr("civ_combo_tooltip"))
         self._fill_civ_combo()
         attributes.addWidget(self.civ_combo)
-        attributes.addWidget(QLabel("类型"))
+        attributes.addWidget(QLabel(tr("label_type")))
         self.strategy_combo = QComboBox()
         self.strategy_combo.setEditable(True)
-        self.strategy_combo.addItems(STRATEGIES)
+        # 显示名随语言切换，userData 保持中文存储值（.aoe4flow 文件兼容）
+        for value in STRATEGIES:
+            self.strategy_combo.addItem(tr_strategy(value), value)
         self.strategy_combo.setMinimumWidth(120)
         attributes.addWidget(self.strategy_combo)
-        attributes.addWidget(QLabel("难度"))
+        attributes.addWidget(QLabel(tr("label_difficulty")))
         self.difficulty_combo = QComboBox()
-        self.difficulty_combo.addItems(DIFFICULTIES)
+        for value in DIFFICULTIES:
+            self.difficulty_combo.addItem(tr_difficulty(value), value)
         attributes.addWidget(self.difficulty_combo)
-        attributes.addWidget(QLabel("版本更新时间"))
-        self.version_date_button = QPushButton("点击选择")
+        attributes.addWidget(QLabel(tr("label_version_date")))
+        self.version_date_button = QPushButton(tr("version_pick"))
         self.version_date_button.setObjectName("DarkButton")
-        self.version_date_button.setToolTip("点击打开日历，选择该流程的版本更新日期")
+        self.version_date_button.setToolTip(tr("version_pick_tooltip"))
         self.version_date_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.version_date_button.clicked.connect(self._pick_version_date)
         attributes.addWidget(self.version_date_button)
@@ -1095,7 +1192,7 @@ class EditorWindow(QMainWindow):
         self.description_label.setObjectName("DescriptionView")
         self.description_label.setTextFormat(Qt.TextFormat.RichText)
         self.description_label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.description_label.setToolTip("点击查看 / 编辑完整流程说明")
+        self.description_label.setToolTip(tr("description_tooltip"))
         self.description_label.mousePressEvent = lambda _event: self._open_description_dialog()
         header_layout.addWidget(self.description_label)
         main_layout.addWidget(header)
@@ -1105,25 +1202,25 @@ class EditorWindow(QMainWindow):
         prop_layout = QHBoxLayout(properties)
         prop_layout.setContentsMargins(14, 8, 14, 8)
         prop_layout.setSpacing(8)
-        prop_layout.addWidget(QLabel("开局农民"))
-        self.starting_spin = force_latin_numerals(QSpinBox())
+        prop_layout.addWidget(QLabel(tr("label_starting_vills")))
+        self.starting_spin = force_latin_numerals(NoWheelSpinBox())
         self.starting_spin.setRange(0, 99)
-        self.starting_spin.setSuffix(" 农")
+        self.starting_spin.setSuffix(tr("suffix_vills"))
         self.starting_spin.setMinimumWidth(86)
         prop_layout.addWidget(self.starting_spin)
-        prop_layout.addWidget(QLabel("TC产农耗时"))
-        self.tc_spin = force_latin_numerals(QSpinBox())
+        prop_layout.addWidget(QLabel(tr("label_tc_time")))
+        self.tc_spin = force_latin_numerals(NoWheelSpinBox())
         self.tc_spin.setRange(1, 120)
-        self.tc_spin.setSuffix(" 秒")
+        self.tc_spin.setSuffix(tr("suffix_seconds"))
         self.tc_spin.setMinimumWidth(86)
         prop_layout.addWidget(self.tc_spin)
         prop_layout.addSpacing(8)
-        marker_hint = QLabel("资源图标可点击标记新补农民去向")
+        marker_hint = QLabel(tr("marker_hint"))
         marker_hint.setObjectName("Muted")
-        marker_hint.setToolTip("在每个节点里点击肉/木/金/石图标，即可标记该节点 TC 新补农民默认去采的资源")
+        marker_hint.setToolTip(tr("marker_hint_tooltip"))
         prop_layout.addWidget(marker_hint)
         prop_layout.addStretch(1)
-        add_button = QPushButton("＋ 添加节点")
+        add_button = QPushButton(tr("button_add_node"))
         add_button.setObjectName("Primary")
         add_button.clicked.connect(self.add_node)
         prop_layout.addWidget(add_button)
@@ -1136,10 +1233,10 @@ class EditorWindow(QMainWindow):
         canvas_layout.setSpacing(2)
         canvas_header = QHBoxLayout()
         canvas_header.setContentsMargins(8, 0, 8, 0)
-        section = QLabel("流程图")
+        section = QLabel(tr("canvas_title"))
         section.setObjectName("SectionTitle")
         canvas_header.addWidget(section)
-        hint = QLabel("编码顺序：食物 → 木材 → 黄金 → 石头；点击资源图标可标记「新补农民去采」")
+        hint = QLabel(tr("canvas_hint"))
         hint.setObjectName("Muted")
         canvas_header.addWidget(hint)
         canvas_header.addStretch(1)
@@ -1160,30 +1257,28 @@ class EditorWindow(QMainWindow):
         self.difficulty_combo.currentTextChanged.connect(self._difficulty_changed)
         self.starting_spin.valueChanged.connect(self._tc_parameters_changed)
         self.tc_spin.valueChanged.connect(self._tc_parameters_changed)
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(tr("status_ready"))
         self._build_ui_connections = True
 
     def _build_tray(self) -> None:
-        if not QSystemTrayIcon.isSystemTrayAvailable():
+        # 单例保护：语言切换或界面重建时不得重复创建托盘图标。
+        if self.tray is not None or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(app_icon(), self)
-        self.tray.setToolTip("AoE4 流程助手")
+        self.tray.setToolTip(tr("app_name"))
         menu = QMenu()
-        toggle_action = menu.addAction("显示 / 隐藏悬浮窗")
+        toggle_action = menu.addAction(tr("action_toggle_overlay"))
         toggle_action.triggered.connect(self.toggle_overlay)
-        editor_action = menu.addAction("显示 / 隐藏主页面")
+        editor_action = menu.addAction(tr("action_toggle_main"))
         editor_action.triggered.connect(self.toggle_main_window)
-        settings_action = menu.addAction("设置")
+        settings_action = menu.addAction(tr("action_tray_settings"))
         settings_action.triggered.connect(self.open_settings)
         menu.addSeparator()
-        quit_action = menu.addAction("退出")
-        quit_action.triggered.connect(self.close)
+        quit_action = menu.addAction(tr("menu_quit"))
+        quit_action.triggered.connect(self._quit_app)
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(
-            lambda reason: self.toggle_overlay()
-            if reason == QSystemTrayIcon.ActivationReason.DoubleClick
-            else None
-        )
+        # v2.1：托盘单击/双击统一展示主页面（此前双击切换悬浮窗）
+        self.tray.activated.connect(self._tray_activated)
         self.tray.show()
 
     def resizeEvent(self, event) -> None:
@@ -1244,8 +1339,16 @@ class EditorWindow(QMainWindow):
         self.flow_list.clear()
         selected_item = None
         for flow in ordered:
-            prefix = "[置顶] " if flow.id in pinned_ids else ""
-            item = QListWidgetItem(f"{prefix}{flow.name}\n{flow.civilization} · {flow.strategy} · {len(flow.nodes)}个节点")
+            prefix = tr("pinned_prefix") if flow.id in pinned_ids else ""
+            item = QListWidgetItem(
+                f"{prefix}{flow.name}\n"
+                + tr(
+                    "flow_list_line",
+                    civ=flow.civilization,
+                    strategy=tr_strategy(flow.strategy),
+                    n=len(flow.nodes),
+                )
+            )
             item.setData(Qt.ItemDataRole.UserRole, flow.id)
             item.setSizeHint(QSize(210, 60))
             self.flow_list.addItem(item)
@@ -1266,10 +1369,10 @@ class EditorWindow(QMainWindow):
         pinned_ids = [str(pid) for pid in self.settings.get("pinned_flow_ids", [])]
         menu = QMenu(self)
         if flow_id in pinned_ids:
-            action = menu.addAction("取消置顶")
+            action = menu.addAction(tr("flow_unpin"))
             action.triggered.connect(lambda: self._unpin_flow(flow_id))
         else:
-            action = menu.addAction("置顶")
+            action = menu.addAction(tr("flow_pin"))
             action.triggered.connect(lambda: self._pin_flow(flow_id))
         menu.exec(self.flow_list.viewport().mapToGlobal(pos))
 
@@ -1324,9 +1427,16 @@ class EditorWindow(QMainWindow):
         self.current_flow = flow
         self.name_edit.setText(flow.name)
         self._fill_civ_combo(flow.civilization)
-        self.strategy_combo.setCurrentText(flow.strategy)
-        self.difficulty_combo.setCurrentText(flow.difficulty)
-        self.version_date_button.setText(flow.version_date or "点击选择")
+        # 组合框按 userData（中文存储值）定位当前项；未知名按原值回填
+        strategy_index = self.strategy_combo.findData(flow.strategy)
+        if strategy_index >= 0:
+            self.strategy_combo.setCurrentIndex(strategy_index)
+        else:
+            self.strategy_combo.setCurrentText(tr_strategy(flow.strategy))
+        difficulty_index = self.difficulty_combo.findData(flow.difficulty)
+        if difficulty_index >= 0:
+            self.difficulty_combo.setCurrentIndex(difficulty_index)
+        self.version_date_button.setText(flow.version_date or tr("version_pick"))
         self._refresh_description_view()
         self.starting_spin.setValue(flow.starting_villagers)
         self.tc_spin.setValue(flow.tc_seconds)
@@ -1336,7 +1446,7 @@ class EditorWindow(QMainWindow):
         self._set_dirty(False)
         self.settings["last_flow_id"] = flow.id
         self.repository.save_settings(self.settings)
-        self.statusBar().showMessage(f"当前文件：{self.repository.flow_path(flow)}", 5000)
+        self.statusBar().showMessage(tr("status_current_file", path=self.repository.flow_path(flow)), 5000)
 
     def _flow_selected(self, current: QListWidgetItem | None, previous: QListWidgetItem | None) -> None:
         if self._loading or not current:
@@ -1352,9 +1462,9 @@ class EditorWindow(QMainWindow):
 
     def _set_dirty(self, dirty: bool) -> None:
         self.dirty = dirty
-        self.dirty_label.setText("未保存" if dirty else "")
+        self.dirty_label.setText(tr("label_unsaved") if dirty else "")
         if self.current_flow:
-            self.setWindowTitle(f"{'*' if dirty else ''}AoE4 流程助手 · {self.current_flow.name}")
+            self.setWindowTitle(f"{'*' if dirty else ''}{tr('app_name')} · {self.current_flow.name}")
 
     def mark_dirty(self) -> None:
         if not self._loading:
@@ -1383,12 +1493,13 @@ class EditorWindow(QMainWindow):
 
     def _strategy_changed(self, text: str) -> None:
         if self.current_flow and not self._loading:
-            self.current_flow.strategy = text
+            # 显示名 → 中文存储值；用户自由输入的文本原样保存
+            self.current_flow.strategy = strategy_storage(text)
             self.mark_dirty()
 
     def _difficulty_changed(self, text: str) -> None:
         if self.current_flow and not self._loading:
-            self.current_flow.difficulty = text
+            self.current_flow.difficulty = difficulty_storage(text)
             self.mark_dirty()
 
     def _pick_version_date(self) -> None:
@@ -1396,11 +1507,14 @@ class EditorWindow(QMainWindow):
         if not self.current_flow:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("选择版本更新时间")
+        dialog.setWindowTitle(tr("calendar_dialog_title"))
         layout = QVBoxLayout(dialog)
         calendar = QCalendarWidget()
-        # 中文界面：月/日名称、年月导航均为中文
-        calendar.setLocale(QLocale(QLocale.Language.Chinese, QLocale.Country.China))
+        # 日历界面语言随应用语言：zh 中文月/日名称，en 英文（HeaderTextFormat 等自定义保留）
+        if current_language() == "en":
+            calendar.setLocale(QLocale(QLocale.Language.English))
+        else:
+            calendar.setLocale(QLocale(QLocale.Language.Chinese, QLocale.Country.China))
         calendar.setFont(QFont("Microsoft YaHei UI", 10))
         calendar.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
@@ -1433,9 +1547,7 @@ class EditorWindow(QMainWindow):
         text = self.current_flow.description.strip() if self.current_flow else ""
         label = self.description_label
         if not text:
-            label.setText(
-                "<span style='color:#a09684;'>流程说明（选填）：点击填写适用对局、核心思路、注意事项…</span>"
-            )
+            label.setText(f"<span style='color:#a09684;'>{tr('description_empty')}</span>")
             return
         metrics = QFontMetrics(label.font())
         available = label.width() - 24
@@ -1455,16 +1567,16 @@ class EditorWindow(QMainWindow):
         if not self.current_flow:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("流程说明 · 完整备注")
+        dialog.setWindowTitle(tr("description_dialog_title"))
         dialog.setMinimumSize(520, 280)
         dialog_layout = QVBoxLayout(dialog)
         editor = QPlainTextEdit(self.current_flow.description)
         editor.setObjectName("NodeNote")
-        editor.setPlaceholderText("适用对局、核心思路、注意事项…")
+        editor.setPlaceholderText(tr("description_editor_placeholder"))
         dialog_layout.addWidget(editor)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("保存")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("button_save"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("button_cancel"))
 
         def _save() -> None:
             self._description_changed(editor.toPlainText())
@@ -1489,21 +1601,21 @@ class EditorWindow(QMainWindow):
         if not self.current_flow:
             return False
         if not self.current_flow.name.strip():
-            self.current_flow.name = "未命名流程"
+            self.current_flow.name = tr("unnamed_flow")
             self.name_edit.setText(self.current_flow.name)
         try:
             path = self.repository.save_flow(self.current_flow)
             self._set_dirty(False)
             self._refresh_sidebar(self.current_flow.id)
             if silent:
-                self.statusBar().showMessage(f"已自动保存 · {time.strftime('%H:%M:%S')}", 3000)
+                self.statusBar().showMessage(tr("status_autosaved", time=time.strftime("%H:%M:%S")), 3000)
             else:
-                self.statusBar().showMessage(f"已保存：{path}", 5000)
+                self.statusBar().showMessage(tr("status_saved", path=path), 5000)
             if self.overlay and self.overlay.flow and self.overlay.flow.id == self.current_flow.id:
                 self.overlay.set_flow(self.current_flow, keep_position=True)
             return True
         except OSError as error:
-            QMessageBox.critical(self, "保存失败", f"无法保存流程文件：\n{error}")
+            QMessageBox.critical(self, tr("msg_save_failed_title"), tr("msg_save_failed_text", error=error))
             return False
 
     def new_flow(self) -> None:
@@ -1530,8 +1642,8 @@ class EditorWindow(QMainWindow):
             return
         answer = QMessageBox.question(
             self,
-            "删除流程",
-            f"确定删除“{self.current_flow.name}”吗？\n对应的独立流程文件也会被删除。",
+            tr("msg_delete_flow_title"),
+            tr("msg_delete_flow_text", name=self.current_flow.name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -1547,16 +1659,33 @@ class EditorWindow(QMainWindow):
         self._load_flow(self.flows[0])
 
     def import_flow(self) -> None:
-        source, _ = QFileDialog.getOpenFileName(self, "导入流程", "", "AoE4 流程 (*.aoe4flow *.json)")
-        if not source:
+        sources, _ = QFileDialog.getOpenFileNames(
+            self, tr("dlg_import_title"), "", tr("dlg_filter_flow_json")
+        )
+        if not sources:
             return
-        try:
-            flow = self.repository.import_flow(Path(source))
-        except (OSError, ValueError, TypeError) as error:
-            QMessageBox.warning(self, "导入失败", f"无法读取流程文件：\n{error}")
+        if not self.save_current():
             return
-        self.flows.insert(0, flow)
-        self._load_flow(flow)
+        if len(sources) == 1:
+            try:
+                flow = self.repository.import_flow(Path(sources[0]))
+            except (OSError, ValueError, TypeError) as error:
+                QMessageBox.warning(self, tr("msg_import_failed_title"), tr("msg_import_failed_text", error=error))
+                return
+            self.flows.insert(0, flow)
+            self._load_flow(flow)
+            return
+        # 多选：批量导入，按选择顺序放在列表顶部
+        imported, errors = self._batch_import_paths([Path(item) for item in sources])
+        if imported:
+            self.flows[0:0] = imported
+            self._load_flow(imported[0])
+        if errors:
+            QMessageBox.warning(
+                self, tr("msg_batch_import_failed_title"), tr("msg_batch_import_failed_text", items="\n".join(errors))
+            )
+        elif imported:
+            self.statusBar().showMessage(tr("status_batch_imported", n=len(imported)), 6000)
 
     def export_flow(self) -> None:
         if not self.current_flow:
@@ -1566,18 +1695,118 @@ class EditorWindow(QMainWindow):
         safe_name = "".join(char for char in self.current_flow.name if char not in '<>:"/\\|?*').strip()
         target, _ = QFileDialog.getSaveFileName(
             self,
-            "导出流程",
-            f"{safe_name or 'AoE4流程'}.aoe4flow",
-            "AoE4 流程 (*.aoe4flow)",
+            tr("dlg_export_title"),
+            f"{safe_name or tr('default_flow_base')}.aoe4flow",
+            tr("dlg_filter_flow"),
         )
         if not target:
             return
         try:
             self.repository.export_flow(self.current_flow, Path(target))
             self._refresh_sidebar(self.current_flow.id)
-            self.statusBar().showMessage(f"已导出：{target}（流程仍保留在列表中）", 6000)
+            self.statusBar().showMessage(tr("status_exported", target=target), 6000)
         except OSError as error:
-            QMessageBox.warning(self, "导出失败", str(error))
+            QMessageBox.warning(self, tr("msg_export_failed_title"), str(error))
+
+    # ---- 批量导入 / 批量导出 ----
+
+    def _batch_import_paths(self, sources: list[Path]) -> tuple[list[BuildFlow], list[str]]:
+        """按顺序导入多个流程文件，返回（成功列表, 失败原因列表）。"""
+        imported: list[BuildFlow] = []
+        errors: list[str] = []
+        for source in sources:
+            try:
+                imported.append(self.repository.import_flow(source))
+            except (OSError, ValueError, TypeError) as error:
+                errors.append(f"{source.name}：{error}")
+        return imported, errors
+
+    def batch_export_flows(self) -> None:
+        if not self.flows:
+            QMessageBox.information(self, tr("msg_batch_export_title"), tr("msg_batch_empty_text"))
+            return
+        if not self.save_current():
+            return
+        # 勾选要导出的流程
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("dlg_batch_export_title"))
+        dialog.resize(380, 460)
+        layout = QVBoxLayout(dialog)
+        layout.setSpacing(8)
+        tip = QLabel(tr("batch_export_tip"))
+        layout.addWidget(tip)
+        listing = QListWidget()
+        listing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        for flow in self.flows:
+            item = QListWidgetItem(tr("batch_export_item", name=flow.name, civ=flow.civilization))
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, flow.id)
+            listing.addItem(item)
+        layout.addWidget(listing, 1)
+        toggle_button = QPushButton(tr("batch_toggle_all"))
+        toggle_button.clicked.connect(lambda: self._toggle_batch_list(listing))
+        layout.addWidget(toggle_button)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("button_export"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("button_cancel"))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_ids = {
+            listing.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(listing.count())
+            if listing.item(row).checkState() == Qt.CheckState.Checked
+        }
+        targets = [flow for flow in self.flows if flow.id in selected_ids]
+        if not targets:
+            QMessageBox.information(self, tr("msg_batch_export_title"), tr("msg_batch_none_text"))
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self, tr("dlg_batch_export_title"), tr("default_zip_name"), tr("dlg_filter_zip")
+        )
+        if not target:
+            return
+        try:
+            self._batch_export_zip(targets, Path(target))
+            self.statusBar().showMessage(
+                tr("status_batch_exported", n=len(targets), target=target), 6000
+            )
+        except OSError as error:
+            QMessageBox.warning(self, tr("msg_batch_export_failed_title"), str(error))
+
+    @staticmethod
+    def _toggle_batch_list(listing: QListWidget) -> None:
+        all_checked = all(
+            listing.item(row).checkState() == Qt.CheckState.Checked
+            for row in range(listing.count())
+        )
+        state = Qt.CheckState.Unchecked if all_checked else Qt.CheckState.Checked
+        for row in range(listing.count()):
+            listing.item(row).setCheckState(state)
+
+    @staticmethod
+    def _batch_export_zip(flows: list[BuildFlow], target: Path) -> None:
+        """把多个流程打包成一个 ZIP（文件内为 .aoe4flow JSON）。"""
+        used_names: set[str] = set()
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            for flow in flows:
+                safe_name = "".join(
+                    char for char in flow.name if char not in '<>:"/\\|?*'
+                ).strip() or tr("default_flow_base")
+                file_name = f"{safe_name}.aoe4flow"
+                index = 2
+                while file_name in used_names:  # 同名流程自动编号
+                    file_name = f"{safe_name} ({index}).aoe4flow"
+                    index += 1
+                used_names.add(file_name)
+                archive.writestr(
+                    file_name, json.dumps(flow.to_dict(), ensure_ascii=False, indent=2)
+                )
 
     def add_node(self) -> None:
         if not self.current_flow:
@@ -1586,7 +1815,7 @@ class EditorWindow(QMainWindow):
             previous = self.current_flow.nodes[-1]
             node = copy.deepcopy(previous)
             node.id = new_id()
-            node.title = "下一阶段"
+            node.title = tr("next_node_title")
             node.note = ""
             resource = node.new_villager_resource if node.new_villager_resource in RESOURCE_KEYS else "food"
             setattr(node, resource, getattr(node, resource) + 1)
@@ -1615,7 +1844,7 @@ class EditorWindow(QMainWindow):
             if node.id == node_id:
                 duplicate = copy.deepcopy(node)
                 duplicate.id = new_id()
-                duplicate.title = f"{node.title} · 副本"
+                duplicate.title = tr("copy_suffix", title=node.title)
                 self.current_flow.nodes.insert(index + 1, duplicate)
                 break
         self.canvas.set_flow(self.current_flow)
@@ -1656,24 +1885,31 @@ class EditorWindow(QMainWindow):
         self.repository.save_settings(self.settings)
         if self.overlay:
             self.overlay.apply_settings(self.settings)
-        main_shortcut = self.settings.get("main_window_shortcut") or "未设置"
+        # v2.1：设置页切换了语言时，复用原「语言切换」的提示与重启流程
+        new_language = str(self.settings.get("language", "zh"))
+        if new_language != current_language():
+            self._switch_language(new_language)
+        main_shortcut = self.settings.get("main_window_shortcut") or tr("hotkey_not_set")
         self.statusBar().showMessage(
-            f"设置已保存。悬浮窗：{self.settings['hotkey'].upper()} · "
-            f"主页面：{str(main_shortcut).upper()} · "
-            f"省略：{str(self.settings.get('hotkey_advance', '')).upper() or '未设置'} · "
-            f"撤销：{str(self.settings.get('hotkey_undo', '')).upper() or '未设置'}",
+            tr(
+                "status_settings_saved",
+                overlay=str(self.settings["hotkey"]).upper(),
+                main=str(main_shortcut).upper(),
+                advance=str(self.settings.get("hotkey_advance", "")).upper() or tr("hotkey_not_set"),
+                undo=str(self.settings.get("hotkey_undo", "")).upper() or tr("hotkey_not_set"),
+            ),
             6000,
         )
 
     def _hotkey_failed(self, message: str) -> None:
-        self.statusBar().showMessage(f"全局快捷键注册失败：{message}", 8000)
+        self.statusBar().showMessage(tr("status_hotkey_failed", message=message), 8000)
 
     def show_overlay(self) -> None:
         """只负责显示悬浮窗，不会隐藏主页面。"""
         if not self.current_flow:
             return
         if not self.current_flow.nodes:
-            QMessageBox.information(self, "暂无节点", "请先添加至少一个流程节点。")
+            QMessageBox.information(self, tr("msg_no_nodes_title"), tr("msg_no_nodes_text"))
             return
         if not self.save_current():
             return
@@ -1682,13 +1918,31 @@ class EditorWindow(QMainWindow):
             self.overlay.edit_requested.connect(self.show_editor)
             self.overlay.hide_requested.connect(self.hide_overlay)
             self.overlay.position_changed.connect(self._overlay_moved)
+            self.overlay.flow_switch_requested.connect(self._overlay_switch_flow)
         self.overlay.apply_settings(self.settings)
+        # 下拉流程列表保持与流程库同步
+        self.overlay.set_flows(self.flows, self.current_flow.id)
         # 显隐切换不重置已省略的节点；只有切到别的流程（或首次展示）才从头开始
         shown_flow = self.overlay.flow if self.overlay else None
         same_flow = shown_flow is not None and shown_flow.id == self.current_flow.id
         self.overlay.set_flow(self.current_flow, reset_skip=not same_flow)
         self.overlay.show_overlay()
         self.repository.save_settings(self.settings)
+
+    def _overlay_switch_flow(self, flow_id: str) -> None:
+        """悬浮窗下拉切换流程：悬浮窗与编辑页同步切换，但不弹出主页面。"""
+        flow = next((item for item in self.flows if item.id == flow_id), None)
+        if flow is None:
+            return
+        editor_on_flow = self.current_flow is not None and self.current_flow.id == flow_id
+        if not editor_on_flow:
+            if not self.save_current():
+                if self.overlay and self.overlay.flow:
+                    self.overlay.set_flow(self.overlay.flow, keep_position=True)
+                return
+            self._load_flow(flow)
+        if self.overlay and (self.overlay.flow is None or self.overlay.flow.id != flow_id):
+            self.overlay.set_flow(flow, reset_skip=True)
 
     def toggle_overlay(self) -> None:
         """只切换悬浮窗显隐，主页面保持原状态。"""
@@ -1712,6 +1966,29 @@ class EditorWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def show_main_window(self) -> None:
+        """v2.1：托盘点击恢复主页面（只显示，不切换）。"""
+        self.repository.save_settings(self.settings)
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _tray_activated(self, reason) -> None:
+        """v2.1：托盘统一只有一个图标，单击/双击都展示主页面。"""
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.show_main_window()
+
+    def _quit_app(self) -> None:
+        """v2.1：菜单/托盘「退出」强制退出，绕过「最小化到托盘」。"""
+        self._force_quit = True
+        self.close()
+
     def advance_overlay(self) -> None:
         if self.overlay and self.overlay.isVisible():
             self.overlay.advance()
@@ -1733,29 +2010,47 @@ class EditorWindow(QMainWindow):
     def show_about(self) -> None:
         from . import __version__
 
+        name = tr("app_name")
         QMessageBox.about(
             self,
-            "AoE4 流程助手",
-            f"AoE4 流程助手 {__version__}\n\n"
-            "1. 新建流程后添加节点，填写肉、木、金、石农民数；所有修改自动保存，无需手动点保存。\n"
-            "   农民数=四项资源之和（不可编辑），时间按产农耗时自动换算，也可手动修改。\n"
-            "2. 点击节点内的肉/木/金/石图标可标记「TC新补农民默认去采该资源」，悬浮窗会显示金色标记。\n"
-            "3. 每个节点可配置军事建筑与军事单位数量，后续节点自动累计补充；悬浮窗按 资源→建筑→单位→备注 的顺序展示。\n"
-            "4. 每个流程独立保存为.aoe4flow文件，可导入、导出和复制，导出后仍在列表保留。\n"
-            "5. 主页面与悬浮窗的显隐互不影响：一个快捷键只显隐主页面，另一个只显隐悬浮窗。\n"
-            f"6. 游戏中按 {self.settings['hotkey'].upper()} 显隐悬浮窗；"
-            f"按 {str(self.settings.get('main_window_shortcut', '')).upper() or '未设置'} 显隐主页面；"
-            f"按 {str(self.settings.get('hotkey_advance', '')).upper() or '未设置'} 省略首个节点，"
-            f"按 {str(self.settings.get('hotkey_undo', '')).upper() or '未设置'} 撤销省略。\n\n"
-            "本程序只展示玩家自行记录的流程，不读取或修改游戏数据。",
+            name,
+            f"{name} {__version__}\n\n"
+            + tr("about_line_1")
+            + "\n"
+            + tr("about_line_2")
+            + "\n"
+            + tr("about_line_3")
+            + "\n"
+            + tr("about_line_4")
+            + "\n"
+            + tr("about_line_5")
+            + "\n"
+            + tr(
+                "about_line_6",
+                overlay=self.settings["hotkey"].upper(),
+                main=str(self.settings.get("main_window_shortcut", "")).upper() or tr("hotkey_not_set"),
+                advance=str(self.settings.get("hotkey_advance", "")).upper() or tr("hotkey_not_set"),
+                undo=str(self.settings.get("hotkey_undo", "")).upper() or tr("hotkey_not_set"),
+            )
+            + "\n\n"
+            + tr("about_footer"),
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        # v2.1：设置了「最小化到托盘」时，点主窗口 × 只隐藏主窗口（悬浮窗与托盘保持运行）；
+        # 菜单/托盘的「退出」会置 _force_quit 绕过此分支直接退出。
+        if not getattr(self, "_force_quit", False) and bool(self.settings.get("close_to_tray")):
+            event.ignore()
+            if self.dirty:
+                self.save_current(silent=True)
+            # 静默最小化到托盘：不弹托盘气泡、系统通知或任何 Python 提示。
+            self.hide()
+            return
         if self.dirty:
             answer = QMessageBox.warning(
                 self,
-                "尚未保存",
-                "当前流程有未保存的修改。",
+                tr("msg_unsaved_title"),
+                tr("msg_unsaved_text"),
                 QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Save,
             )

@@ -12,6 +12,7 @@ RESOURCE_NAMES = {
     "wood": "木材",
     "gold": "黄金",
     "stone": "石头",
+    "build": "建造",
 }
 BUILDING_KEYS = ("barracks", "archery_range", "stable", "siege_workshop")
 BUILDING_NAMES = {
@@ -213,11 +214,14 @@ class BuildNode:
     buildings: dict[str, int] = field(default_factory=dict)
     units: dict[str, int] = field(default_factory=dict)
     eco_units: dict[str, int] = field(default_factory=dict)
+    # v1.9：建造农民数（敲地标/施工的农民，从采集分配中抽调），编码第五位
+    build: int = 0
     id: str = field(default_factory=new_id)
 
     @property
     def total(self) -> int:
-        return self.food + self.wood + self.gold + self.stone
+        # v1.12：建造农民与资源一样计入总数（同步产农耗时与农民数展示）
+        return self.food + self.wood + self.gold + self.stone + self.build
 
     @property
     def building_counts(self) -> dict[str, int]:
@@ -252,7 +256,8 @@ class BuildNode:
 
     @property
     def code(self) -> str:
-        values = self.allocation
+        # v1.12：建造为 0 时编码恢复四位（不显示第五位）
+        values = (*self.allocation, self.build) if self.build > 0 else self.allocation
         if all(value <= 9 for value in values):
             return "".join(str(value) for value in values)
         return "/".join(str(value) for value in values)
@@ -280,6 +285,7 @@ class BuildNode:
             "buildings": {key: value for key, value in self.building_counts.items() if value > 0},
             "units": {key: value for key, value in self.unit_counts.items() if value > 0},
             "eco_units": {key: value for key, value in self.eco_unit_counts.items() if value > 0},
+            "build": self.build,
         }
 
     @classmethod
@@ -326,6 +332,7 @@ class BuildNode:
             buildings=buildings,
             units=units,
             eco_units=eco_units,
+            build=clamp_int(data.get("build"), 0, 99, 0),
         )
         # v1.4：农民数是四项资源之和的派生值，加载时归一化
         node.villager_count = node.total
@@ -359,7 +366,7 @@ class BuildFlow:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": 5,
+            "schema_version": 6,
             "kind": "aoe4-build-order",
             "id": self.id,
             "name": self.name,

@@ -9,6 +9,8 @@ from typing import Any
 from .models import BuildFlow, new_id, now_text
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "language": "zh",
+    "close_to_tray": False,
     "hotkey": "ctrl+f10",
     "hotkey_advance": "ctrl+f11",
     "hotkey_undo": "ctrl+f12",

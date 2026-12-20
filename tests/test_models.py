@@ -30,6 +30,26 @@ def test_allocation_code():
     assert node.total == 6
     node.set_allocation("8/0/2/2")
     assert node.code == "8022"
+    # v1.12：建造>0 时占编码第五位，且与资源一样计入农民总数
+    node = BuildNode(food=3, wood=0, gold=1, stone=2, build=4)
+    assert node.code == "30124"
+    assert node.total == 10
+    node.build = 10
+    assert node.code == "3/0/1/2/10"
+    # 建造归 0：编码恢复四位
+    node.build = 0
+    assert node.code == "3012"
+
+
+def test_build_field_roundtrip():
+    node = BuildNode(food=3, wood=0, gold=1, stone=2, build=4)
+    data = node.to_dict()
+    assert data["build"] == 4
+    assert BuildNode.from_dict(data).build == 4
+    # 旧文件（无 build 字段）默认为 0
+    assert BuildNode.from_dict({"food": 3, "wood": 0, "gold": 1, "stone": 2}).build == 0
+    # 越界值被钳制
+    assert BuildNode.from_dict({"build": 999}).build == 99
 
 
 def test_villager_count_normalizes_to_resource_sum():
@@ -196,7 +216,7 @@ def test_eco_units_roundtrip_and_civ_binding():
 
     flow = BuildFlow(name="测试流程", civilization="中国", nodes=[node])
     payload = flow.to_dict()
-    assert payload["schema_version"] == 5
+    assert payload["schema_version"] == 6
     restored_flow = BuildFlow.from_dict(payload)
     assert restored_flow.nodes[0].eco_units == {"imperial_official": 2}
     assert restored_flow.civilization == "中国"

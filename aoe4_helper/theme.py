@@ -183,6 +183,21 @@ QScrollBar:horizontal { height: 7px; background: #1d2932; margin: 0 8px; border-
 QScrollBar::handle:horizontal { background: #756446; min-width: 30px; border-radius: 3px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QToolTip { background: #f5f0e6; color: #26333e; border: 1px solid #b89c6b; padding: 5px; }
+QFrame#FlowPopup {
+    background: #1d2932; border: 1px solid #8e764e; border-radius: 8px;
+}
+QLineEdit {
+    background: #24333d; color: #e9edf0; border: 1px solid #465a67;
+    border-radius: 5px; padding: 4px 8px;
+}
+QLineEdit:focus { border-color: #aa8d5b; }
+QListWidget { background: transparent; color: #e9edf0; border: none; outline: none; }
+QListWidget::item { padding: 5px 8px; border-radius: 4px; }
+QListWidget::item:hover { background: #3b4f5c; }
+QListWidget::item:selected { background: #3b4f5c; color: #ffffff; }
+QScrollBar:vertical { width: 8px; background: #1d2932; margin: 2px; border-radius: 4px; }
+QScrollBar::handle:vertical { background: #756446; min-height: 30px; border-radius: 4px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 """
 
 APP_QSS = APP_QSS.replace("{COMBO_ARROW}", str(asset_path("ui/combo-arrow.png")).replace("\\", "/"))

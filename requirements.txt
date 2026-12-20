@@ -3,3 +3,4 @@ keyboard==0.13.5
 Pillow==12.3.0
 pyinstaller==6.22.3
 pytest==9.2.0
+pypinyin==0.55.0
