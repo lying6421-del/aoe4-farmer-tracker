@@ -2,7 +2,7 @@
 
 ## 下载哪个文件？
 
-下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v2.3/AoE4-Flow-Helper-v2.3-Windows-x64.exe) 后直接运行，无需解压。GitHub 自动生成的 `Source code` 是源码归档，不是已打包的可执行程序。
+下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v2.3/AoE4._v2.3.exe) 后直接运行，无需解压。GitHub 自动生成的 `Source code` 是源码归档，不是已打包的可执行程序。
 
 ## 为什么申请管理员权限？
 
