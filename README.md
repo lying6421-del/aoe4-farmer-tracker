@@ -29,7 +29,7 @@
 
 ## 下载与运行
 
-1. 下载 [Windows x64 单文件程序 (.exe)](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/download/v2.3/AoE4-Flow-Helper-v2.3-Windows-x64.exe)。
+1. 打开 [最新版发布页](https://github.com/lying6421-del/aoe4-farmer-tracker/releases/latest)，下载 Windows x64 单文件程序（.exe）。
 2. 下载完成后直接运行，无需解压或另外安装 Python。
 3. 程序会请求管理员权限，请核对下载来源后启动。
 4. 先选择内置示例或新建流程，再到「窗口 → 悬浮窗与快捷键设置」设置顺手的按键。
